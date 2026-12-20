@@ -1,0 +1,965 @@
+import QRCode from 'qrcode';
+import { CONFIG, type CardDefinition, type CardId, type TelemetryReading, type VisualMode } from './config.ts';
+import type { CapabilityReport } from './capabilityRouter.ts';
+import type { PortalScene } from './portalScene.ts';
+import type { TrackingManager } from './trackingManager.ts';
+import type { SpatialCards } from './spatialCards.ts';
+import { AudioAndHaptics } from './audioAndHaptics.ts';
+
+export type AppUXState =
+  | 'landing'
+  | 'in-app-guard'
+  | 'primer'
+  | 'scanning'
+  | 'materializing'
+  | 'exploring'
+  | 'relocating'
+  | 'tracking-lost'
+  | 'interrupted';
+
+/** Pluggable analytics hook (no external beacons; safe no-op console hook in dev). */
+export function trackEvent(name: string, detail?: Record<string, unknown>): void {
+  try {
+    window.dispatchEvent(new CustomEvent('portal:analytics', { detail: { name, ...detail } }));
+  } catch {
+    // Ignore
+  }
+}
+
+/** Safe micro-haptic helper. */
+export function triggerHaptic(ms = 15): void {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    // Unsupported
+  }
+}
+
+export interface UIControllerOptions {
+  portal: PortalScene;
+  tracking: TrackingManager;
+  cards: SpatialCards;
+  caps: CapabilityReport;
+}
+
+export class UIAndMediaController {
+  private readonly portal: PortalScene;
+  private readonly tracking: TrackingManager;
+  private readonly cards: SpatialCards;
+  private readonly caps: CapabilityReport;
+  private readonly audio = new AudioAndHaptics();
+  private controlsOpen = false;
+  private heatCoupled = true;
+
+  private state: AppUXState = 'landing';
+  private scanHintTimer: number | null = null;
+  private toastTimer: number | null = null;
+  private lastSnapshotUrl: string | null = null;
+  private latestReading: TelemetryReading;
+
+  // Touch & drag gesture state
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pointerDownPos: { x: number; y: number; time: number } | null = null;
+  private lastDragX = 0;
+  private pinchStartDist = 0;
+  private pinchStartScale = 1;
+
+  // DOM references
+  private readonly overlay: HTMLElement;
+  private readonly modeBadge: HTMLElement;
+  private readonly landingCard: HTMLElement;
+  private readonly inAppCard: HTMLElement;
+  private readonly primerModal: HTMLElement;
+  private readonly scanBanner: HTMLElement;
+  private readonly scanText: HTMLElement;
+  private readonly thumbBar: HTMLElement;
+  private readonly detailDrawer: HTMLElement;
+  private readonly detailContent: HTMLElement;
+  private readonly resumeCard: HTMLElement;
+  private readonly qrModal: HTMLElement;
+  private readonly snapshotModal: HTMLElement;
+  private readonly toast: HTMLElement;
+  private readonly ariaMirror: HTMLElement;
+  private readonly btnModeToggle: HTMLButtonElement;
+  private readonly btnCardsToggle: HTMLButtonElement;
+  private readonly btnMute: HTMLButtonElement;
+  private readonly quickLookLink: HTMLAnchorElement;
+  private readonly btnPlaceReticle: HTMLButtonElement;
+  private readonly controlsPanel: HTMLElement;
+  private readonly btnControlsTop: HTMLButtonElement;
+  private readonly btnControlsBar: HTMLButtonElement;
+  private readonly ctrlRpm: HTMLInputElement;
+  private readonly ctrlTemp: HTMLInputElement;
+  private readonly ctrlExplode: HTMLInputElement;
+  private readonly ctrlYaw: HTMLInputElement;
+  private readonly ctrlBlend: HTMLInputElement;
+  private readonly ctrlBeam: HTMLInputElement;
+  private readonly ctrlMaint: HTMLInputElement;
+  private readonly btnStream: HTMLButtonElement;
+  private readonly btnAutoSpin: HTMLButtonElement;
+  private readonly btnCoupledHeat: HTMLButtonElement;
+  private readonly btnResetAll: HTMLButtonElement;
+
+  private cleanupFns: Array<() => void> = [];
+
+  constructor(options: UIControllerOptions) {
+    this.portal = options.portal;
+    this.tracking = options.tracking;
+    this.cards = options.cards;
+    this.caps = options.caps;
+    this.latestReading = options.cards.getLatestReading();
+
+    const get = <T extends HTMLElement>(id: string): T => {
+      const el = document.getElementById(id) as T | null;
+      if (!el) throw new Error(`Missing required DOM element: #${id}`);
+      return el;
+    };
+
+    this.overlay = get('ui-overlay');
+    this.modeBadge = get('mode-badge');
+    this.landingCard = get('landing-card');
+    this.inAppCard = get('in-app-guard');
+    this.primerModal = get('primer-modal');
+    this.scanBanner = get('scan-banner');
+    this.scanText = get('scan-text');
+    this.thumbBar = get('thumb-bar');
+    this.detailDrawer = get('detail-drawer');
+    this.detailContent = get('detail-content');
+    this.resumeCard = get('resume-card');
+    this.qrModal = get('qr-modal');
+    this.snapshotModal = get('snapshot-modal');
+    this.toast = get('toast-banner');
+    this.ariaMirror = get('aria-telemetry-mirror');
+    this.btnModeToggle = get<HTMLButtonElement>('btn-visual-mode');
+    this.btnCardsToggle = get<HTMLButtonElement>('btn-cards-toggle');
+    this.btnMute = get<HTMLButtonElement>('btn-mute');
+    this.quickLookLink = get<HTMLAnchorElement>('quicklook-link');
+    this.btnPlaceReticle = get<HTMLButtonElement>('btn-place-portal');
+    this.controlsPanel = get('controls-panel');
+    this.btnControlsTop = get<HTMLButtonElement>('btn-controls-top');
+    this.btnControlsBar = get<HTMLButtonElement>('btn-controls-bar');
+    this.ctrlRpm = get<HTMLInputElement>('ctrl-rpm');
+    this.ctrlTemp = get<HTMLInputElement>('ctrl-temp');
+    this.ctrlExplode = get<HTMLInputElement>('ctrl-explode');
+    this.ctrlYaw = get<HTMLInputElement>('ctrl-yaw');
+    this.ctrlBlend = get<HTMLInputElement>('ctrl-blend');
+    this.ctrlBeam = get<HTMLInputElement>('ctrl-beam');
+    this.ctrlMaint = get<HTMLInputElement>('ctrl-maint');
+    this.btnStream = get<HTMLButtonElement>('btn-ctrl-stream');
+    this.btnAutoSpin = get<HTMLButtonElement>('btn-ctrl-autospin');
+    this.btnCoupledHeat = get<HTMLButtonElement>('btn-ctrl-sync');
+    this.btnResetAll = get<HTMLButtonElement>('btn-ctrl-reset');
+
+    // Optional Apple AR Quick Look launcher shows only when CONFIG.usdzModelUrl is provided
+    if (CONFIG.usdzModelUrl) {
+      this.quickLookLink.href = CONFIG.usdzModelUrl;
+      this.quickLookLink.hidden = false;
+    }
+
+    this.syncMuteButton();
+    this.syncModeButton(this.portal.getVisualMode());
+    this.updateModeBadge();
+    this.isolateAllUIInteractions();
+    this.bindEvents();
+    this.setState('landing');
+    this.updateAriaMirror(this.latestReading);
+  }
+
+  /**
+   * CRITICAL TOUCH-ISOLATION FIX:
+   * Prevent `beforexrselect` (WebXR) and stopPropagation() on pointerdown/touchstart
+   * across ALL interactive UI controls so tapping UI never raycasts or relocates the portal.
+   */
+  private isolateAllUIInteractions(): void {
+    const selectors = '[data-ui-interactive], button, a, input, .drawer-sheet, .modal-surface';
+    const els = this.overlay.querySelectorAll<HTMLElement>(selectors);
+    els.forEach((el) => {
+      const stop = (e: Event) => e.stopPropagation();
+      const stopXR = (e: Event) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      el.addEventListener('pointerdown', stop);
+      el.addEventListener('touchstart', stop, { passive: true });
+      el.addEventListener('click', stop);
+      el.addEventListener('beforexrselect', stopXR);
+      this.cleanupFns.push(() => {
+        el.removeEventListener('pointerdown', stop);
+        el.removeEventListener('touchstart', stop);
+        el.removeEventListener('click', stop);
+        el.removeEventListener('beforexrselect', stopXR);
+      });
+    });
+  }
+
+  private on<K extends keyof HTMLElementEventMap>(
+    target: EventTarget,
+    type: string,
+    handler: EventListenerOrEventListenerObject,
+    opts?: AddEventListenerOptions,
+  ): void {
+    target.addEventListener(type, handler, opts);
+    this.cleanupFns.push(() => target.removeEventListener(type, handler, opts));
+  }
+
+  private bindEvents(): void {
+    // Primary landing actions (AudioContext strictly unlocked inside click handler!)
+    this.on(document.getElementById('btn-launch-portal')!, 'click', () => {
+      this.audio.unlock();
+      trackEvent('launch_clicked', { tier: this.caps.tier });
+      if (this.caps.isInAppBrowser) {
+        this.setState('in-app-guard');
+        return;
+      }
+      if (this.caps.tier === 'studio') {
+        this.launchStudioMode();
+        return;
+      }
+      this.setState('primer');
+    });
+
+    this.on(document.getElementById('btn-open-studio')!, 'click', () => {
+      this.audio.unlock();
+      this.launchStudioMode();
+    });
+
+    this.on(document.getElementById('btn-header-studio')!, 'click', () => {
+      this.audio.unlock();
+      if (this.state === 'landing') {
+        this.launchStudioMode();
+      } else {
+        void this.openQRModal();
+      }
+    });
+
+    // In-app browser guard actions
+    this.on(document.getElementById('btn-inapp-copy')!, 'click', () => void this.copyCurrentLink());
+    this.on(document.getElementById('btn-inapp-studio')!, 'click', () => this.launchStudioMode());
+
+    // Camera permission primer actions
+    this.on(document.getElementById('btn-primer-allow')!, 'click', async () => {
+      this.audio.unlock();
+      if (this.caps.tier === 'webxr') {
+        const ok = await this.tracking.enterWebXR();
+        if (!ok) {
+          const camOk = await this.tracking.enterLiveCamera();
+          if (!camOk) this.launchStudioMode();
+        }
+      } else if (this.caps.tier === 'live-camera') {
+        const camOk = await this.tracking.enterLiveCamera();
+        if (!camOk) this.launchStudioMode();
+      } else {
+        this.launchStudioMode();
+      }
+      this.updateModeBadge();
+    });
+
+    this.on(document.getElementById('btn-primer-studio')!, 'click', () => {
+      this.audio.unlock();
+      this.launchStudioMode();
+    });
+
+    // Scanning place CTA
+    this.on(this.btnPlaceReticle, 'click', () => {
+      if (this.tracking.placeAtReticle()) {
+        triggerHaptic(18);
+      }
+    });
+
+    // Bottom thumb bar controls
+    this.on(document.getElementById('btn-relocate')!, 'click', () => {
+      this.audio.unlock();
+      if (this.tracking.getTier() === 'studio') {
+        this.portal.resetTransform();
+        this.tracking.resetStudioCamera();
+        this.portal.startReveal();
+        this.audio.playPortalOpen();
+        this.showToast('Portal re-centered');
+        return;
+      }
+      this.closeDrawer();
+      this.audio.playRelocateSweep();
+      this.setState('relocating');
+      this.portal.startRetract(() => {
+        this.tracking.beginRelocate();
+      });
+    });
+
+    this.on(this.btnModeToggle, 'click', () => {
+      this.audio.unlock();
+      const next: VisualMode = this.portal.getVisualMode() === 'hybrid' ? 'holo' : 'hybrid';
+      this.portal.setVisualMode(next);
+      this.syncModeButton(next);
+      this.audio.playCardClick();
+      triggerHaptic(12);
+      trackEvent('visual_mode_changed', { mode: next });
+    });
+
+    this.on(this.btnCardsToggle, 'click', () => {
+      this.audio.unlock();
+      const nextVis = !this.cards.isVisible();
+      this.cards.setVisible(nextVis);
+      this.btnCardsToggle.setAttribute('aria-pressed', String(nextVis));
+      this.btnCardsToggle.textContent = nextVis ? 'Cards: On' : 'Cards: Off';
+      if (!nextVis) this.closeDrawer();
+      this.audio.playCardClick();
+    });
+
+    this.on(document.getElementById('btn-snapshot')!, 'click', () => {
+      this.audio.unlock();
+      this.captureSnapshot();
+    });
+
+    this.on(this.btnMute, 'click', () => {
+      this.audio.unlock();
+      this.audio.toggleMute();
+      this.syncMuteButton();
+    });
+
+    this.on(document.getElementById('btn-exit')!, 'click', () => {
+      this.closeDrawer();
+      this.tracking.enterStudio();
+      this.portal.setRevealedInstant();
+      this.portal.resetTransform();
+      this.setState('landing');
+      this.updateModeBadge();
+    });
+
+    // Detail drawer close
+    this.on(document.getElementById('btn-drawer-close')!, 'click', () => this.closeDrawer());
+
+    // Live Parameter Controls panel wiring
+    this.bindParameterControls();
+
+    // QR Modal
+    this.on(document.getElementById('btn-open-phone')!, 'click', () => void this.openQRModal());
+    this.on(document.getElementById('btn-qr-copy')!, 'click', () => void this.copyCurrentLink());
+    this.on(document.getElementById('btn-qr-close')!, 'click', () => {
+      this.qrModal.hidden = true;
+    });
+
+    // Snapshot modal
+    this.on(document.getElementById('btn-snap-close')!, 'click', () => {
+      this.snapshotModal.hidden = true;
+    });
+    this.on(document.getElementById('btn-snap-download')!, 'click', () => this.downloadSnapshot());
+
+    // Resume card after interruption
+    this.on(document.getElementById('btn-resume')!, 'click', () => {
+      this.audio.unlock();
+      this.resumeCard.hidden = true;
+      this.setState(this.tracking.isPortalPlaced() ? 'exploring' : 'landing');
+    });
+
+    // Gesture listeners on the WebGL canvas only (never colliding with UI overlay)
+    const canvas = this.portal.renderer.domElement;
+    this.on(canvas, 'pointerdown', (e) => this.handlePointerDown(e as PointerEvent));
+    this.on(canvas, 'pointermove', (e) => this.handlePointerMove(e as PointerEvent));
+    this.on(canvas, 'pointerup', (e) => this.handlePointerUp(e as PointerEvent));
+    this.on(canvas, 'pointercancel', (e) => this.handlePointerUp(e as PointerEvent));
+
+    // Keyboard controls for accessible Desktop Studio navigation
+    this.on(window, 'keydown', (e) => this.handleKeyDown(e as KeyboardEvent));
+
+    // Resize, visibilitychange, and WebGL context recovery
+    this.on(window, 'resize', () => this.portal.resize());
+    this.on(document, 'visibilitychange', () => {
+      if (document.hidden && (this.state === 'exploring' || this.state === 'scanning')) {
+        this.setState('interrupted');
+      }
+    });
+    this.on(canvas, 'webglcontextlost', (e) => {
+      e.preventDefault();
+      this.setState('interrupted');
+    });
+    this.on(canvas, 'webglcontextrestored', () => {
+      this.showToast('Graphics context restored');
+    });
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activePointers.size === 1) {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY, time: performance.now() };
+      this.lastDragX = e.clientX;
+    } else if (this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      this.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.pinchStartScale = this.portal.getTargetScale();
+      this.pointerDownPos = null;
+    }
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (!this.activePointers.has(e.pointerId)) return;
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Only apply custom drag/pinch rotation in AR modes (OrbitControls owns Studio drag)
+    if (this.tracking.getTier() === 'studio') return;
+
+    if (this.activePointers.size === 1 && this.state === 'exploring') {
+      const dx = e.clientX - this.lastDragX;
+      this.lastDragX = e.clientX;
+      this.portal.addYawDelta(dx * 0.0085);
+    } else if (this.activePointers.size === 2 && this.pinchStartDist > 12) {
+      const pts = Array.from(this.activePointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.portal.setTargetScale(this.pinchStartScale * (dist / this.pinchStartDist));
+    }
+  }
+
+  private handlePointerUp(e: PointerEvent): void {
+    const down = this.pointerDownPos;
+    this.activePointers.delete(e.pointerId);
+
+    if (down && this.activePointers.size === 0) {
+      const moveDist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      const elapsed = performance.now() - down.time;
+      this.pointerDownPos = null;
+
+      if (moveDist < 10 && elapsed < 360) {
+        if (this.state === 'scanning' && this.tracking.getTier() === 'live-camera') {
+          this.tracking.placeAtReticle(e.clientX, e.clientY);
+          triggerHaptic(18);
+          return;
+        }
+        if (this.state === 'exploring' || this.state === 'landing') {
+          if (this.cards.getSelectedCard() !== null) {
+            this.closeDrawer();
+          }
+        }
+      }
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.key === '1') this.focusCard('velocity');
+    else if (e.key === '2') this.focusCard('thermal');
+    else if (e.key === '3') this.focusCard('efficiency');
+    else if (e.key === '4') this.focusCard('maintenance');
+    else if (e.key === 'v' || e.key === 'V') this.btnModeToggle.click();
+    else if (e.key === 'c' || e.key === 'C') this.btnCardsToggle.click();
+    else if (e.key === 'm' || e.key === 'M') this.btnMute.click();
+    else if (e.key === 'p' || e.key === 'P') {
+      this.toggleControlsPanel();
+    } else if (e.key === 'r' || e.key === 'R') {
+      this.portal.resetTransform();
+      this.tracking.resetStudioCamera();
+      this.ctrlYaw.value = '0';
+      document.getElementById('ctrl-yaw-val')!.textContent = '0°';
+    } else if (e.key === 'Escape') {
+      this.closeDrawer();
+      this.setControlsOpen(false);
+      this.qrModal.hidden = true;
+      this.snapshotModal.hidden = true;
+    }
+  }
+
+  private setControlsOpen(open: boolean): void {
+    this.controlsOpen = open;
+    this.controlsPanel.hidden = !open;
+    this.btnControlsTop.setAttribute('aria-expanded', String(open));
+    this.btnControlsBar.setAttribute('aria-expanded', String(open));
+    this.btnControlsTop.classList.toggle('is-active', open);
+    this.btnControlsBar.classList.toggle('is-active', open);
+  }
+
+  private toggleControlsPanel(): void {
+    this.audio.unlock();
+    this.audio.playCardClick();
+    this.setControlsOpen(!this.controlsOpen);
+  }
+
+  private applyControlPreset(preset: string): void {
+    const presets: Record<
+      string,
+      {
+        rpm: number;
+        temp: number;
+        yaw: number;
+        explode: number;
+        blend: number;
+        beam: number;
+        maint: number;
+        anomaly: boolean;
+      }
+    > = {
+      idle: { rpm: 9200, temp: 492, yaw: 0, explode: 0, blend: 0, beam: 75, maint: 22, anomaly: false },
+      nominal: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: 0, beam: 100, maint: 14, anomaly: false },
+      afterburner: { rpm: 16400, temp: 812, yaw: 0, explode: 0, blend: 0, beam: 135, maint: 8, anomaly: false },
+      anomaly: { rpm: 15850, temp: 792, yaw: 0, explode: 22, blend: 0, beam: 120, maint: 3, anomaly: true },
+      reset: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: 0, beam: 100, maint: 14, anomaly: false },
+    };
+    const cfg = presets[preset] || presets.nominal;
+    this.heatCoupled = preset !== 'afterburner' && preset !== 'anomaly';
+    this.btnCoupledHeat.setAttribute('aria-pressed', String(this.heatCoupled));
+    this.btnCoupledHeat.classList.toggle('is-active', this.heatCoupled);
+
+    this.ctrlRpm.value = String(cfg.rpm);
+    this.ctrlTemp.value = String(cfg.temp);
+    this.ctrlExplode.value = String(cfg.explode);
+    this.ctrlYaw.value = String(cfg.yaw);
+    this.ctrlBlend.value = String(cfg.blend);
+    this.ctrlBeam.value = String(cfg.beam);
+    this.ctrlMaint.value = String(cfg.maint);
+    this.portal.setThermalAnomaly(cfg.anomaly);
+
+    if (preset === 'reset') {
+      this.portal.setAutoSpin(false);
+      this.btnAutoSpin.setAttribute('aria-pressed', 'false');
+      this.btnAutoSpin.classList.remove('is-active');
+      this.btnAutoSpin.textContent = 'Auto-Spin: Off';
+      this.portal.setStreamlinesVisible(false);
+      this.btnStream.setAttribute('aria-pressed', 'false');
+      this.btnStream.classList.remove('is-active');
+      this.btnStream.textContent = 'Airflow: Off';
+      this.portal.setVisualLayer('holo');
+      this.syncLayerButtons('holo');
+      this.portal.resetTransform();
+      this.tracking.resetStudioCamera();
+    }
+
+    this.controlsPanel
+      .querySelectorAll<HTMLButtonElement>('.ctrl-preset')
+      .forEach((b) => b.classList.toggle('is-active', b.dataset.preset === preset));
+    this.syncParametersFromSliders();
+  }
+
+  private syncLayerButtons(layer: 'holo' | 'hybrid' | 'thermal'): void {
+    this.controlsPanel
+      .querySelectorAll<HTMLButtonElement>('.ctrl-layer')
+      .forEach((b) => b.classList.toggle('is-active', b.dataset.layer === layer));
+  }
+
+  private syncParametersFromSliders(): void {
+    const rpm = Number(this.ctrlRpm.value);
+    const rpmNorm = (rpm - 8000) / 8500;
+    let temp = Number(this.ctrlTemp.value);
+    if (this.heatCoupled) {
+      temp = Math.round(422 + rpmNorm * 310);
+      this.ctrlTemp.value = String(temp);
+    }
+    const explode = Number(this.ctrlExplode.value);
+    const yaw = Number(this.ctrlYaw.value);
+    const blend = Number(this.ctrlBlend.value);
+    const beam = Number(this.ctrlBeam.value);
+    const maint = Number(this.ctrlMaint.value);
+
+    document.getElementById('ctrl-rpm-val')!.textContent = `${rpm.toLocaleString('en-US')} RPM`;
+    document.getElementById('ctrl-temp-val')!.textContent = `${temp} °C`;
+    document.getElementById('ctrl-explode-val')!.textContent = `${explode}%`;
+    document.getElementById('ctrl-yaw-val')!.textContent = `${yaw}°`;
+    document.getElementById('ctrl-blend-val')!.textContent = `${blend}% Metal`;
+    document.getElementById('ctrl-beam-val')!.textContent = `${beam}%`;
+    document.getElementById('ctrl-maint-val')!.textContent = `${maint} Days`;
+
+    this.portal.setRpmNormalized(rpmNorm);
+    this.portal.setThermalNormalized((temp - 450) / 400);
+    this.portal.setExplodedFactor(explode / 100);
+    this.portal.setManualYawDeg(yaw);
+    this.portal.setHybridBlendTarget(blend / 100);
+    this.portal.setBeamIntensity(beam / 100);
+    this.syncModeButton(this.portal.getVisualMode());
+
+    this.cards.setParameterOverrides({
+      rpm,
+      thermal: this.heatCoupled ? null : temp,
+      maintDays: maint,
+    });
+  }
+
+  private bindParameterControls(): void {
+    this.on(this.btnControlsTop, 'click', () => this.toggleControlsPanel());
+    this.on(this.btnControlsBar, 'click', () => this.toggleControlsPanel());
+    this.on(document.getElementById('btn-controls-close')!, 'click', () =>
+      this.setControlsOpen(false),
+    );
+
+    const onRpmOrTemp = (source: 'rpm' | 'temp') => {
+      if (source === 'temp' && this.heatCoupled) {
+        this.heatCoupled = false;
+        this.btnCoupledHeat.setAttribute('aria-pressed', 'false');
+        this.btnCoupledHeat.classList.remove('is-active');
+      }
+      this.portal.setThermalAnomaly(false);
+      this.controlsPanel
+        .querySelectorAll('.ctrl-preset')
+        .forEach((b) => b.classList.remove('is-active'));
+      this.syncParametersFromSliders();
+    };
+
+    this.on(this.ctrlRpm, 'input', () => onRpmOrTemp('rpm'));
+    this.on(this.ctrlTemp, 'input', () => onRpmOrTemp('temp'));
+    this.on(this.ctrlExplode, 'input', () => this.syncParametersFromSliders());
+    this.on(this.ctrlYaw, 'input', () => {
+      this.portal.setAutoSpin(false);
+      this.btnAutoSpin.setAttribute('aria-pressed', 'false');
+      this.btnAutoSpin.classList.remove('is-active');
+      this.btnAutoSpin.textContent = 'Auto-Spin: Off';
+      this.syncParametersFromSliders();
+    });
+    this.on(this.ctrlBlend, 'input', () => {
+      this.syncParametersFromSliders();
+      this.syncLayerButtons(this.portal.getVisualLayer());
+    });
+    this.on(this.ctrlBeam, 'input', () => this.syncParametersFromSliders());
+    this.on(this.ctrlMaint, 'input', () => this.syncParametersFromSliders());
+
+    this.controlsPanel.querySelectorAll<HTMLButtonElement>('.ctrl-preset').forEach((btn) => {
+      this.on(btn, 'click', () => {
+        this.audio.unlock();
+        this.audio.playCardClick();
+        this.applyControlPreset(btn.dataset.preset || 'nominal');
+      });
+    });
+
+    this.controlsPanel.querySelectorAll<HTMLButtonElement>('.ctrl-layer').forEach((btn) => {
+      this.on(btn, 'click', () => {
+        this.audio.unlock();
+        this.audio.playCardClick();
+        const layer = (btn.dataset.layer as 'holo' | 'hybrid' | 'thermal') || 'holo';
+        this.portal.setVisualLayer(layer);
+        this.syncLayerButtons(layer);
+        const pct = layer === 'hybrid' ? 92 : 0;
+        this.ctrlBlend.value = String(pct);
+        document.getElementById('ctrl-blend-val')!.textContent = `${pct}% Metal`;
+        this.syncModeButton(this.portal.getVisualMode());
+      });
+    });
+
+    this.on(this.btnStream, 'click', () => {
+      this.audio.unlock();
+      const next = this.btnStream.getAttribute('aria-pressed') !== 'true';
+      this.portal.setStreamlinesVisible(next);
+      this.btnStream.setAttribute('aria-pressed', String(next));
+      this.btnStream.classList.toggle('is-active', next);
+      this.btnStream.textContent = next ? 'Airflow: On' : 'Airflow: Off';
+      this.audio.playCardClick();
+    });
+
+    this.on(this.btnAutoSpin, 'click', () => {
+      this.audio.unlock();
+      const next = this.btnAutoSpin.getAttribute('aria-pressed') !== 'true';
+      this.portal.setAutoSpin(next);
+      this.btnAutoSpin.setAttribute('aria-pressed', String(next));
+      this.btnAutoSpin.classList.toggle('is-active', next);
+      this.btnAutoSpin.textContent = next ? 'Auto-Spin: On' : 'Auto-Spin: Off';
+      this.audio.playCardClick();
+    });
+
+    this.on(this.btnCoupledHeat, 'click', () => {
+      this.audio.unlock();
+      this.heatCoupled = !this.heatCoupled;
+      this.btnCoupledHeat.setAttribute('aria-pressed', String(this.heatCoupled));
+      this.btnCoupledHeat.classList.toggle('is-active', this.heatCoupled);
+      this.audio.playCardClick();
+      this.syncParametersFromSliders();
+    });
+
+    this.on(this.btnResetAll, 'click', () => {
+      this.audio.unlock();
+      this.audio.playPortalOpen();
+      this.applyControlPreset('reset');
+    });
+  }
+
+  private launchStudioMode(): void {
+    this.tracking.enterStudio();
+    this.setState('materializing');
+    this.updateModeBadge();
+    this.audio.playPortalOpen();
+    triggerHaptic(15);
+    this.portal.startReveal(() => {
+      if (this.state === 'materializing') {
+        this.setState('exploring');
+      }
+    });
+  }
+
+  public onTrackingScanning(): void {
+    this.setState('scanning');
+    this.updateModeBadge();
+    if (this.scanHintTimer !== null) window.clearTimeout(this.scanHintTimer);
+    this.scanText.textContent =
+      this.tracking.getTier() === 'live-camera'
+        ? 'Aim at your desk and tap where you want to place the portal.'
+        : 'Move your phone slowly over a textured desk surface.';
+    this.btnPlaceReticle.hidden = this.tracking.getTier() !== 'live-camera';
+
+    this.scanHintTimer = window.setTimeout(() => {
+      if (this.state === 'scanning') {
+        this.scanText.textContent =
+          'Aim at a textured desk area, notebook, or coaster in good light.';
+      }
+    }, CONFIG.scanHintDelayMs);
+  }
+
+  public onTrackingPlaced(): void {
+    if (this.scanHintTimer !== null) {
+      window.clearTimeout(this.scanHintTimer);
+      this.scanHintTimer = null;
+    }
+    this.setState('materializing');
+    this.audio.playPortalOpen();
+    triggerHaptic(20);
+    this.portal.startReveal(() => {
+      if (this.state === 'materializing') {
+        this.setState('exploring');
+      }
+    });
+  }
+
+  public onTrackingLost(lost: boolean): void {
+    if (lost && this.state === 'exploring') {
+      this.setState('tracking-lost');
+    } else if (!lost && this.state === 'tracking-lost') {
+      this.setState('exploring');
+    }
+  }
+
+  public onSessionEnded(reason: 'user' | 'system'): void {
+    this.closeDrawer();
+    this.tracking.enterStudio();
+    this.portal.setRevealedInstant();
+    this.updateModeBadge();
+    this.setState(reason === 'system' ? 'interrupted' : 'landing');
+  }
+
+  public onCameraDenied(): void {
+    this.showToast('Camera unavailable — opening 3D Desk Studio');
+    this.launchStudioMode();
+  }
+
+  public setState(next: AppUXState): void {
+    this.state = next;
+    this.landingCard.hidden = next !== 'landing';
+    this.inAppCard.hidden = next !== 'in-app-guard';
+    this.primerModal.hidden = next !== 'primer';
+    this.scanBanner.hidden = next !== 'scanning' && next !== 'tracking-lost';
+    this.thumbBar.hidden =
+      next !== 'exploring' && next !== 'materializing' && next !== 'tracking-lost';
+    this.resumeCard.hidden = next !== 'interrupted';
+
+    if (next === 'tracking-lost') {
+      this.scanText.textContent = 'Move slowly over your desk to re-lock the portal.';
+      this.btnPlaceReticle.hidden = true;
+    }
+    trackEvent('state_change', { state: next });
+  }
+
+  public getState(): AppUXState {
+    return this.state;
+  }
+
+  public focusCard(id: CardId): void {
+    if (this.cards.getSelectedCard() === id) {
+      this.closeDrawer();
+      return;
+    }
+    this.cards.selectCard(id);
+    this.portal.triggerGlitchPulse();
+    this.audio.playCardClick();
+    triggerHaptic(14);
+    this.renderDrawer(id);
+    this.detailDrawer.hidden = false;
+    trackEvent('card_selected', { id });
+  }
+
+  public closeDrawer(): void {
+    this.cards.selectCard(null);
+    this.detailDrawer.hidden = true;
+  }
+
+  public updateTelemetry(r: TelemetryReading): void {
+    this.latestReading = r;
+    this.updateAriaMirror(r);
+    const active = this.cards.getSelectedCard();
+    if (active && !this.detailDrawer.hidden) {
+      this.renderDrawer(active);
+    }
+  }
+
+  private renderDrawer(id: CardId): void {
+    const def: CardDefinition | undefined = CONFIG.cards.find((c) => c.id === id);
+    if (!def) return;
+    const r = this.latestReading;
+    const rawVal =
+      id === 'velocity'
+        ? r.velocity
+        : id === 'thermal'
+          ? r.thermal
+          : id === 'efficiency'
+            ? r.efficiency
+            : r.maintenance;
+    const valStr = `${def.valuePrefix || ''}${rawVal.toLocaleString('en-US', {
+      minimumFractionDigits: def.decimals,
+      maximumFractionDigits: def.decimals,
+    })}${def.valueSuffix || (def.unit ? ` ${def.unit}` : '')}`;
+
+    const specsHtml = def.specs
+      .map(
+        (s) =>
+          `<div class="spec-item"><span class="spec-label">${s.label}</span><span class="spec-value">${s.value}</span></div>`,
+      )
+      .join('');
+
+    this.detailContent.innerHTML = `
+      <div class="drawer-head">
+        <div>
+          <p class="drawer-eyebrow">${def.eyebrow}</p>
+          <h2 class="drawer-title">${def.title}</h2>
+        </div>
+        <div class="drawer-metric">
+          <span class="drawer-val">${valStr}</span>
+          <span class="drawer-status" data-tone="${def.statusTone}">${def.statusLabel}</span>
+        </div>
+      </div>
+      <p class="drawer-desc">${def.description}</p>
+      <div class="spec-grid">${specsHtml}</div>
+      <p class="drawer-source">${r.source === 'live' ? 'Live telemetry endpoint' : 'Simulated 1 Hz engineering feed'}</p>
+    `;
+  }
+
+  private updateAriaMirror(r: TelemetryReading): void {
+    this.ariaMirror.textContent =
+      `Core Velocity ${r.velocity} RPM (Nominal). ` +
+      `Thermal Output ${r.thermal} °C (Stable). ` +
+      `Energy Efficiency ${r.efficiency.toFixed(1)} % (Optimal). ` +
+      `Maintenance Cycle in ${r.maintenance} Days (Active).`;
+  }
+
+  private syncModeButton(mode: VisualMode): void {
+    const isHolo = mode === 'holo';
+    this.btnModeToggle.textContent = isHolo ? 'Hologram' : 'Hybrid';
+    this.btnModeToggle.setAttribute('aria-pressed', String(isHolo));
+    const blendPct = Math.round(this.portal.getHybridBlendTarget() * 100);
+    if (this.ctrlBlend && Math.abs(Number(this.ctrlBlend.value) - blendPct) > 2) {
+      this.ctrlBlend.value = String(blendPct);
+      const lbl = document.getElementById('ctrl-blend-val');
+      if (lbl) lbl.textContent = `${blendPct}% Metal`;
+    }
+  }
+
+  private syncMuteButton(): void {
+    const muted = this.audio.isMuted();
+    this.btnMute.textContent = muted ? 'Muted' : 'Audio On';
+    this.btnMute.setAttribute('aria-pressed', String(!muted));
+  }
+
+  private updateModeBadge(): void {
+    const tier = this.tracking.getTier();
+    const label =
+      tier === 'webxr'
+        ? 'WebXR Live AR'
+        : tier === 'live-camera'
+          ? 'Live Camera AR'
+          : 'Desktop 3D Studio';
+    this.modeBadge.textContent = label;
+    const hdrBtn = document.getElementById('btn-header-studio');
+    if (hdrBtn) {
+      hdrBtn.textContent = this.state === 'landing' ? 'Desktop 3D Studio' : 'Open on Phone';
+    }
+  }
+
+  private captureSnapshot(): void {
+    const glCanvas = this.portal.renderer.domElement;
+    // Render synchronously right before copying so drawing buffer is never blank
+    this.portal.render();
+
+    const w = glCanvas.width;
+    const h = glCanvas.height;
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d')!;
+
+    // Layer 1: Live camera video frame (preserving cover aspect crop) or studio backdrop
+    const video = this.tracking.getVideoElement();
+    if (!video.hidden && video.readyState >= 2 && video.videoWidth > 0) {
+      const vAspect = video.videoWidth / video.videoHeight;
+      const cAspect = w / h;
+      let sx = 0;
+      let sy = 0;
+      let sw = video.videoWidth;
+      let sh = video.videoHeight;
+      if (vAspect > cAspect) {
+        sw = video.videoHeight * cAspect;
+        sx = (video.videoWidth - sw) * 0.5;
+      } else {
+        sh = video.videoWidth / cAspect;
+        sy = (video.videoHeight - sh) * 0.5;
+      }
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+    } else {
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Layer 2: WebGL 3D hologram composite
+    ctx.drawImage(glCanvas, 0, 0, w, h);
+
+    const dataUrl = out.toDataURL('image/png');
+    this.lastSnapshotUrl = dataUrl;
+    const img = document.getElementById('snapshot-preview') as HTMLImageElement;
+    img.src = dataUrl;
+    this.snapshotModal.hidden = false;
+    this.audio.playCardClick();
+    triggerHaptic(15);
+    trackEvent('snapshot_captured');
+  }
+
+  private downloadSnapshot(): void {
+    if (!this.lastSnapshotUrl) return;
+    const a = document.createElement('a');
+    a.href = this.lastSnapshotUrl;
+    a.download = `desk-hologram-portal-${Date.now()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    this.showToast('Snapshot saved as PNG');
+  }
+
+  private async openQRModal(): Promise<void> {
+    const canvas = document.getElementById('qr-canvas') as HTMLCanvasElement;
+    const urlText = document.getElementById('qr-url')!;
+    const url = window.location.href;
+    urlText.textContent = url;
+    try {
+      await QRCode.toCanvas(canvas, url, {
+        width: 210,
+        margin: 2,
+        color: { dark: '#080D16', light: '#FFFFFF' },
+      });
+    } catch {
+      // Ignore
+    }
+    this.qrModal.hidden = false;
+  }
+
+  private async copyCurrentLink(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      this.showToast('Link copied — open in Safari or Chrome');
+    } catch {
+      this.showToast('Copy the address bar URL to open on mobile');
+    }
+  }
+
+  public showToast(msg: string): void {
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toast.textContent = msg;
+    this.toast.hidden = false;
+    this.toastTimer = window.setTimeout(() => {
+      this.toast.hidden = true;
+    }, 3200);
+  }
+
+  public dispose(): void {
+    if (this.scanHintTimer !== null) window.clearTimeout(this.scanHintTimer);
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.cleanupFns.forEach((fn) => fn());
+    this.cleanupFns = [];
+    this.audio.dispose();
+  }
+}

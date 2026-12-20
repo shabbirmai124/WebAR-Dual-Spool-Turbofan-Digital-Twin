@@ -5,18 +5,22 @@
   "description": "Desk Telemetry Portal — WebXR & AR.js Hologram Portal with procedural 3D assets, custom scanline Fresnel shaders, clipping-plane portal reveal, floating data cards, USDZ export for iOS Quick Look, and printable desk marker.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "dev:https": "VITE_DEV_HTTPS=true vite --host 0.0.0.0 --port 3000",
     "test": "node --test tests/*.test.js",
     "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
     "qrcode": "^1.5.4",
     "three": "0.172.0"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/three": "0.172.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^7.1.2",
     "vite": "^6.1.0"
   }

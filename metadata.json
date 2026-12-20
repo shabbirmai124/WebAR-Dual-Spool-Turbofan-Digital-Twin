@@ -1,0 +1,5 @@
+{
+  "name": "Desk Telemetry Portal",
+  "description": "WebAR Desk Telemetry Portal with WebXR markerless tracking, floating 3D data cards, custom scanline Fresnel shaders, USDZ AR Quick Look export, and AR.js marker fallback.",
+  "requestFramePermissions": ["camera"]
+}
