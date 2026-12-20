@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AR.js Marker Mode — Desk Telemetry Portal</title>
+    <style>
+      :root {
+        --bg: #070b14;
+        --panel: rgba(9, 15, 29, 0.9);
+        --border: rgba(34, 211, 238, 0.45);
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --cyan: #22d3ee;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+      .hud-top {
+        position: fixed;
+        top: max(12px, env(safe-area-inset-top));
+        left: 12px;
+        right: 12px;
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        pointer-events: none;
+      }
+      .hud-top > * { pointer-events: auto; }
+      .pill {
+        background: var(--panel);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        backdrop-filter: blur(12px);
+        border-radius: 999px;
+        padding: 8px 14px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #f59e0b;
+      }
+      .dot.locked { background: #34d399; box-shadow: 0 0 10px #34d399; }
+      .btn, .link-btn {
+        appearance: none;
+        background: var(--panel);
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 8px 12px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .btn:hover, .link-btn:hover { border-color: var(--border); }
+      .btn-primary {
+        background: linear-gradient(135deg, #06b6d4, #0ea5e9);
+        color: #031524;
+        border: none;
+        font-weight: 800;
+        padding: 12px 22px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 0.92rem;
+      }
+      .landing {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        z-index: 15;
+        background: radial-gradient(circle at 50% 25%, #111d36 0%, #070b14 70%);
+      }
+      .card {
+        width: min(460px, 100%);
+        background: rgba(11, 18, 34, 0.94);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 24px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      .card h1 {
+        margin: 0 0 8px;
+        font-size: 1.25rem;
+      }
+      .card p {
+        margin: 0 0 12px;
+        color: #cbd5e1;
+        font-size: 0.88rem;
+        line-height: 1.5;
+      }
+      .tip {
+        background: rgba(34, 211, 238, 0.1);
+        border: 1px solid rgba(34, 211, 238, 0.3);
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 0.8rem;
+        color: #cffafe;
+        margin-bottom: 16px;
+      }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .row > * {
+        flex: 1 1 140px;
+        text-align: center;
+      }
+      .error-box {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(185, 28, 28, 0.25);
+        border: 1px solid rgba(239, 68, 68, 0.6);
+        font-size: 0.82rem;
+        color: #fecaca;
+      }
+      #ar-host {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+      }
+      .hud-bottom {
+        position: fixed;
+        bottom: max(14px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 10px 14px;
+        width: min(520px, calc(100vw - 24px));
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        font-size: 0.78rem;
+      }
+      .metric { text-align: center; flex: 1; }
+      .metric span { display: block; color: var(--muted); font-size: 0.64rem; letter-spacing: 0.05em; }
+      .metric strong { font-family: ui-monospace, monospace; font-size: 0.96rem; color: var(--cyan); }
+      .metric strong.warn { color: #fbbf24; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <header class="hud-top">
+      <div class="pill">
+        <span id="marker-dot" class="dot"></span>
+        <span id="marker-status">AR.js v3.4.8 · READY</span>
+      </div>
+      <div class="row" style="flex:0 0 auto;">
+        <a class="link-btn" href="./print-card.html">▤ Print Desk Card</a>
+        <a class="link-btn" href="./index.html">← WebXR Portal</a>
+      </div>
+    </header>
+
+    <main id="landing" class="landing">
+      <div class="card">
+        <h1>AR.js Printed Desk Card Mode</h1>
+        <p>
+          Runs directly inside both <strong>iPhone Safari</strong> and <strong>Android Chrome</strong> using a matte printed <strong>Hiro</strong> desk card—identical custom hologram geometry and live telemetry cards with zero app install.
+        </p>
+        <div class="tip">
+          <strong>Privacy primer:</strong> Camera access stays strictly local in your browser to track the printed marker pattern. No video is recorded or uploaded.
+        </div>
+        <div class="actions">
+          <button id="btn-start" type="button" class="btn-primary">Allow Camera &amp; Start AR.js</button>
+          <div class="row">
+            <a href="./print-card.html" class="link-btn">Open Printable Card</a>
+            <a href="./index.html" class="link-btn">Back to 3D Studio</a>
+          </div>
+        </div>
+        <div id="error-box" class="error-box" hidden></div>
+      </div>
+    </main>
+
+    <div id="ar-host"></div>
+
+    <footer id="hud-bottom" class="hud-bottom" hidden>
+      <div class="metric"><span>FAN SPEED</span><strong id="m-rpm">12,960 RPM</strong></div>
+      <div class="metric"><span>EXHAUST TEMP</span><strong id="m-temp">689 °C</strong></div>
+      <div class="metric"><span>BEARING</span><strong id="m-maint" class="warn">42 HRS</strong></div>
+    </footer>
+
+    <script>
+      const btnStart = document.getElementById('btn-start');
+      const landing = document.getElementById('landing');
+      const errorBox = document.getElementById('error-box');
+      const arHost = document.getElementById('ar-host');
+      const markerDot = document.getElementById('marker-dot');
+      const markerStatus = document.getElementById('marker-status');
+      const hudBottom = document.getElementById('hud-bottom');
+
+      function loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = src;
+          s.crossOrigin = 'anonymous';
+          s.onload = resolve;
+          s.onerror = () => reject(new Error('Failed to load ' + src));
+          document.head.appendChild(s);
+        });
+      }
+
+      let telemetryTimer = null;
+      function startTelemetrySync() {
+        let tick = 0;
+        const rpmEl = document.getElementById('m-rpm');
+        const tempEl = document.getElementById('m-temp');
+        const maintEl = document.getElementById('m-maint');
+        telemetryTimer = setInterval(() => {
+          tick++;
+          const rpm = Math.round(13100 + Math.sin(tick * 0.45) * 650);
+          const temp = Math.round(686 + Math.sin(tick * 0.35 + 1.2) * 28);
+          const maint = Math.max(38, Math.round(43 - ((tick % 120) / 30)));
+          rpmEl.textContent = rpm.toLocaleString() + ' RPM';
+          tempEl.textContent = temp + ' °C';
+          maintEl.textContent = maint + ' HRS';
+          const cRpm = document.getElementById('txt-rpm');
+          const cTemp = document.getElementById('txt-temp');
+          const cMaint = document.getElementById('txt-maint');
+          if (cRpm) cRpm.setAttribute('value', `FAN SPEED\n${rpm.toLocaleString()} RPM`);
+          if (cTemp) cTemp.setAttribute('value', `EXHAUST\n${temp} C`);
+          if (cMaint) cMaint.setAttribute('value', `BEARING\n${maint} HRS LEFT`);
+        }, 1000);
+      }
+
+      btnStart.addEventListener('click', async () => {
+        btnStart.disabled = true;
+        btnStart.textContent = 'Loading AR.js v3.4.8…';
+        errorBox.hidden = true;
+
+        try {
+          await loadScript('./vendor/aframe-1.6.0.min.js');
+          await loadScript('./vendor/aframe-ar-3.4.8.js');
+
+          arHost.innerHTML = `
+            <a-scene
+              embedded
+              vr-mode-ui="enabled: false"
+              renderer="logarithmicDepthBuffer: true; antialias: true; precision: medium;"
+              arjs="sourceType: webcam; debugUIEnabled: false; detectionMode: mono;"
+            >
+              <a-marker type="pattern" url="./vendor/patt.hiro" id="hiro-marker" emitevents="true">
+                <!-- Recessed Portal Emitter Ring -->
+                <a-ring position="0 0.01 0" rotation="-90 0 0" radius-inner="0.52" radius-outer="0.62"
+                  color="#22d3ee" opacity="0.85"></a-ring>
+                <a-circle position="0 0.005 0" rotation="-90 0 0" radius="0.52"
+                  color="#030712" opacity="0.72"></a-circle>
+
+                <!-- Holographic Turbine Core -->
+                <a-entity position="0 0.58 0" animation="property: rotation; to: 0 360 0; loop: true; dur: 14000; easing: linear">
+                  <a-cylinder radius="0.28" height="0.88" rotation="90 0 0" open-ended="true"
+                    material="color: #0ea5e9; opacity: 0.45; transparent: true; side: double; emissive: #0284c7; emissiveIntensity: 0.7"></a-cylinder>
+                  <a-cylinder radius="0.14" height="0.76" rotation="90 0 0"
+                    material="color: #f59e0b; opacity: 0.65; transparent: true; emissive: #d97706; emissiveIntensity: 0.9"></a-cylinder>
+                  <a-cone radius-bottom="0.16" radius-top="0.01" height="0.28" position="0 0 0.46" rotation="90 0 0"
+                    material="color: #67e8f9; opacity: 0.85; transparent: true"></a-cone>
+                  <a-torus radius="0.31" radius-tubular="0.015" position="0 0 0.34"
+                    material="color: #22d3ee; emissive: #22d3ee; emissiveIntensity: 0.8"></a-torus>
+                  <a-torus radius="0.31" radius-tubular="0.015" position="0 0 -0.34"
+                    material="color: #f59e0b; emissive: #f59e0b; emissiveIntensity: 0.8"></a-torus>
+                </a-entity>
+
+                <!-- Floating Telemetry Data Cards -->
+                <a-plane position="-0.88 0.92 0.1" width="0.72" height="0.34"
+                  material="color: #080e1c; opacity: 0.86; transparent: true; side: double">
+                  <a-text id="txt-rpm" font="./vendor/Roboto-msdf.json" value="FAN SPEED\n12,960 RPM" align="center" color="#67e8f9" width="1.6" position="0 0 0.01"></a-text>
+                </a-plane>
+                <a-plane position="0.88 0.92 -0.05" width="0.72" height="0.34"
+                  material="color: #080e1c; opacity: 0.86; transparent: true; side: double">
+                  <a-text id="txt-temp" font="./vendor/Roboto-msdf.json" value="EXHAUST\n689 C" align="center" color="#22d3ee" width="1.6" position="0 0 0.01"></a-text>
+                </a-plane>
+                <a-plane position="0.82 0.38 0.35" width="0.72" height="0.3"
+                  material="color: #080e1c; opacity: 0.88; transparent: true; side: double">
+                  <a-text id="txt-maint" font="./vendor/Roboto-msdf.json" value="BEARING\n42 HRS LEFT" align="center" color="#fde68a" width="1.5" position="0 0 0.01"></a-text>
+                </a-plane>
+              </a-marker>
+              <a-entity camera></a-entity>
+            </a-scene>
+          `;
+
+          landing.hidden = true;
+          hudBottom.hidden = false;
+          markerStatus.textContent = 'AIM AT HIRO DESK CARD';
+          startTelemetrySync();
+
+          const bindMarker = () => {
+            const marker = document.getElementById('hiro-marker');
+            if (!marker) return setTimeout(bindMarker, 200);
+            marker.addEventListener('markerFound', () => {
+              markerDot.classList.add('locked');
+              markerStatus.textContent = 'MARKER LOCKED';
+            });
+            marker.addEventListener('markerLost', () => {
+              markerDot.classList.remove('locked');
+              markerStatus.textContent = 'RE-AIM AT HIRO CARD';
+            });
+          };
+          bindMarker();
+        } catch (err) {
+          btnStart.disabled = false;
+          btnStart.textContent = 'Allow Camera & Start AR.js';
+          errorBox.hidden = false;
+          errorBox.textContent = `Could not start AR.js (${err.message}). Verify HTTPS/internet access for AR.js scripts and allow camera permission.`;
+        }
+      });
+
+      window.addEventListener('beforeunload', () => {
+        if (telemetryTimer) clearInterval(telemetryTimer);
+      });
+    </script>
+  </body>
+</html>

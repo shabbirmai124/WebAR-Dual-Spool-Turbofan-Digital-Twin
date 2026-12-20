@@ -1,0 +1,23 @@
+{
+  "name": "webar-hologram-portal",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Desk Telemetry Portal — WebXR & AR.js Hologram Portal with procedural 3D assets, custom scanline Fresnel shaders, clipping-plane portal reveal, floating data cards, USDZ export for iOS Quick Look, and printable desk marker.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "test": "node --test tests/*.test.js",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "three": "0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.172.0",
+    "typescript": "^7.1.2",
+    "vite": "^6.1.0"
+  }
+}

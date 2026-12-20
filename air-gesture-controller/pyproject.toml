@@ -1,0 +1,10 @@
+[project]
+name = "webcam-air-gesture-controller"
+version = "1.0.0"
+description = "100% local, privacy-preserving Webcam Air-Gesture Controller using MediaPipe Tasks Hand Landmarker."
+requires-python = ">=3.10,<3.13"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

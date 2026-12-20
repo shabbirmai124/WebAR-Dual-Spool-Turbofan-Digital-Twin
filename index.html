@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="WebAR Desk Telemetry Portal with WebXR markerless tracking, floating 3D data cards, custom scanline Fresnel shaders, USDZ AR Quick Look export, and AR.js marker fallback." />
+    <title>Desk Telemetry Portal — WebAR Hologram</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <video id="live-camera" playsinline muted autoplay hidden aria-hidden="true"></video>
+    <div id="canvas-container" aria-label="Interactive 3D hologram desk portal preview"></div>
+
+    <!-- WebXR DOM Overlay & Accessible UI Shell -->
+    <div id="ui-overlay">
+      <!-- Top Bar -->
+      <header class="top-bar">
+        <div class="brand-pill ui-interactive">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <div class="brand-title">Desk Telemetry Portal</div>
+            <div class="brand-sub">
+              <span>Ø 28 cm Real Scale</span>
+              <span id="status-pill" class="status-pill" data-state="preview">
+                <span id="status-text">STUDIO PREVIEW</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="top-actions ui-interactive" aria-label="Portal tools">
+          <button id="btn-home" type="button" class="chip-btn">Home</button>
+          <button id="btn-replay" type="button" class="chip-btn" title="Replay 1.4s portal reveal sequence">
+            ↻ Replay
+          </button>
+          <button id="btn-reset" type="button" class="chip-btn" title="Reset or re-center portal">
+            ⌖ Reset
+          </button>
+          <button id="btn-usdz" type="button" class="chip-btn" title="Export USDZ for Apple AR Quick Look (iPhone/iPad)">
+            ⬇ USDZ (iOS)
+          </button>
+          <a href="./marker.html" class="chip-link" title="Open AR.js printed desk card tracker (iOS + Android)">
+            ▣ AR.js Marker
+          </a>
+          <a href="./print-card.html" class="chip-link" title="Open printable matte desk tracking card">
+            ▤ Print Card
+          </a>
+          <button id="btn-diag-toggle" type="button" class="chip-btn" aria-expanded="false" aria-controls="diagnostics-panel">
+            ⚙ Stats
+          </button>
+        </nav>
+      </header>
+
+      <section id="welcome-panel" class="welcome-panel ui-interactive" aria-label="Portal introduction">
+        <p class="welcome-eyebrow">SPATIAL LAB / 01</p>
+        <h1>Desk Telemetry Portal</h1>
+        <p>Explore an engineering hologram on your desk and inspect its demonstration metrics.</p>
+        <div class="welcome-actions">
+          <button id="btn-welcome-launch" class="btn-primary" type="button">Launch Desk Portal</button>
+          <button id="btn-preview" class="chip-btn" type="button">Explore in 3D</button>
+          <button id="btn-share" class="chip-btn" type="button">Continue on Phone</button>
+        </div>
+        <p class="welcome-privacy">Camera access is optional. Camera images stay on your device.</p>
+      </section>
+
+      <!-- Live WebXR Desk-Scan Guidance Banner -->
+      <div id="ar-guidance-banner" class="ar-guidance ui-interactive" hidden>
+        <span id="ar-guidance-text">Move phone slowly over a textured desk surface</span>
+        <button id="btn-place-portal" type="button" class="btn-primary" style="padding:7px 14px;font-size:0.78rem;" hidden>
+          Place Portal
+        </button>
+      </div>
+
+      <!-- Bottom CTA + Accessible Telemetry Drawer -->
+      <section class="bottom-stack">
+        <div class="cta-row ui-interactive">
+          <button id="btn-launch-ar" type="button" class="btn-primary">
+            <span>◉</span> Enter AR Desk Portal
+          </button>
+          <button id="btn-exit-ar" type="button" class="btn-danger" hidden>
+            Exit AR Session
+          </button>
+        </div>
+
+        <aside id="telemetry-drawer" class="telemetry-drawer ui-interactive" aria-label="Live telemetry data cards">
+          <div class="drawer-header">
+            <div class="asset-tabs" role="group" aria-label="Switch hologram portal asset">
+              <button type="button" class="asset-tab is-active" data-asset-switch="turbine" aria-pressed="true">
+                MK-IV Turbine
+              </button>
+              <button type="button" class="asset-tab" data-asset-switch="battery" aria-pressed="false">
+                SS-400 Battery
+              </button>
+            </div>
+
+            <div class="drawer-tools">
+              <button id="btn-cards" type="button" class="chip-btn" aria-pressed="true">Spatial Cards: On</button>
+              <button id="btn-snapshot" type="button" class="chip-btn">Save Snapshot</button>
+              <button id="btn-audio" type="button" class="chip-btn" aria-pressed="false">Audio: Off</button>
+              <button id="btn-scale-lock" type="button" class="chip-btn" aria-pressed="false">
+                Pinch Scale: On
+              </button>
+              <button id="btn-thermal-mode" type="button" class="chip-btn" aria-pressed="false">
+                Thermal: Balanced
+              </button>
+              <button id="btn-drawer-toggle" type="button" class="chip-btn" aria-expanded="true">
+                Hide Telemetry ▼
+              </button>
+            </div>
+          </div>
+
+          <div class="drawer-body">
+            <p id="feed-status" class="feed-status" role="status">Demonstration data</p>
+            <div id="card-grid" class="card-grid" role="list"></div>
+            <div id="selected-card-detail" class="selected-detail" aria-live="polite"></div>
+          </div>
+        </aside>
+      </section>
+    </div>
+
+    <!-- Collapsible Performance & WebXR Diagnostics Panel -->
+    <section id="diagnostics-panel" class="diagnostics-panel ui-interactive" aria-label="Performance diagnostics" hidden>
+      <h2>Performance &amp; WebXR Budget</h2>
+      <div class="diag-grid">
+        <div class="diag-stat">
+          <span class="diag-label">Frame Rate</span>
+          <span id="diag-fps" class="diag-val">-- FPS</span>
+        </div>
+        <div class="diag-stat">
+          <span class="diag-label">Draw Calls</span>
+          <span id="diag-calls" class="diag-val">--</span>
+        </div>
+        <div class="diag-stat" style="grid-column: span 2;">
+          <span class="diag-label">Triangles (50K WebAR Ceiling)</span>
+          <span id="diag-tris" class="diag-val">-- / 50K</span>
+          <div class="diag-bar-wrap">
+            <div id="diag-tris-bar" class="diag-bar-fill" style="width: 12%"></div>
+          </div>
+        </div>
+        <div class="diag-stat" style="grid-column: span 2;">
+          <span class="diag-label">Render DPR Cap</span>
+          <span id="diag-dpr" class="diag-val">1.00×</span>
+        </div>
+      </div>
+
+      <h2>Detected WebXR Modules</h2>
+      <div id="diag-modules" class="mod-list"></div>
+
+      <h2>Local Session Funnel Log</h2>
+      <ul id="diag-event-log" class="diag-log"></ul>
+    </section>
+
+    <!-- Recovery & Notification Toast -->
+    <div id="recovery-toast" class="recovery-toast" role="status" aria-live="polite" hidden>
+      <span id="recovery-text"></span>
+    </div>
+
+    <!-- 1-Sentence Camera Permission Primer Modal -->
+    <div id="primer-modal" class="modal-backdrop ui-interactive" role="dialog" aria-modal="true" aria-labelledby="primer-title" hidden>
+      <div class="modal-card">
+        <h2 id="primer-title">Place the Hologram on Your Desk</h2>
+        <p>
+          Camera access is only used locally on your device to anchor the 3D hologram onto your desk—<strong>no video is recorded or uploaded.</strong>
+        </p>
+        <div id="primer-platform-notice" class="primer-note"></div>
+        <div class="primer-actions">
+          <button id="btn-primer-confirm" type="button" class="btn-primary">
+            Allow Camera &amp; Start WebXR
+          </button>
+          <button id="btn-live-camera" type="button" class="btn-primary" hidden>Start Live Camera Mode</button>
+          <div class="primer-secondary-row">
+            <button id="btn-primer-copy" type="button" class="chip-btn" hidden>Copy Portal Link</button>
+            <button id="btn-primer-usdz" type="button" class="chip-btn">
+              ⬇ iOS Quick Look (.USDZ)
+            </button>
+            <a href="./marker.html" class="chip-link">
+              ▣ AR.js Marker Mode
+            </a>
+            <button id="btn-primer-close" type="button" class="chip-btn">
+              Stay in Preview
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <dialog id="share-dialog" class="share-dialog">
+      <h2>Continue on Phone</h2>
+      <p>Scan this code to open the portal on your phone.</p>
+      <canvas id="share-qr" aria-label="Portal link QR code"></canvas>
+      <p id="share-url"></p>
+      <button id="btn-share-copy" class="chip-btn" type="button">Copy Link</button>
+      <button id="btn-share-close" class="chip-btn" type="button">Close</button>
+    </dialog>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

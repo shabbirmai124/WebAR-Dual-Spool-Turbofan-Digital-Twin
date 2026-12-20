@@ -1,0 +1,30 @@
+name: browser_game
+display_name: "Browser Game"
+description: "Ultra-low-latency tap, dodge, and hold-safe keyboard steering for web/arcade games."
+filter_min_cutoff: 1.6
+continuous_mode: steering
+toggle_arm_ms: 20
+destructive_hold_ms: 700
+wave_cooldown_ms: 520
+toggle_cooldown_ms: 220
+actions:
+  pinch_tap:
+    type: key_tap
+    target: space
+    label: "Jump / Action"
+  wave_right:
+    type: key_tap
+    target: right
+    label: "Dodge Right"
+  wave_left:
+    type: key_tap
+    target: left
+    label: "Dodge Left"
+  point_up_hold:
+    type: key_hold
+    target: up
+    label: "Boost / Up"
+  fist_hold:
+    type: key_tap
+    target: p
+    label: "Pause Game"
