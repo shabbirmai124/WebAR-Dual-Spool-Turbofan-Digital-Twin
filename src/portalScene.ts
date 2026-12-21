@@ -831,6 +831,7 @@ export class PortalScene {
         uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
         uThrottle: { value: this.rpmNorm },
         uHeat: { value: this.thermalNorm },
+        uThermalMode: { value: 0 },
       },
       vertexShader: EXHAUST_PLUME_VERT,
       fragmentShader: EXHAUST_PLUME_FRAG,
@@ -846,6 +847,7 @@ export class PortalScene {
         uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
         uThrottle: { value: this.rpmNorm },
         uHeat: { value: Math.min(1, this.thermalNorm + 0.2) },
+        uThermalMode: { value: 0 },
       },
       vertexShader: EXHAUST_PLUME_VERT,
       fragmentShader: EXHAUST_PLUME_FRAG,
@@ -2694,24 +2696,26 @@ export class PortalScene {
       THREE.MathUtils.lerp(0.64, 0.2, hybridAmount) * dim * rpmGlow;
     this.holoSheathMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoWireMat.opacity = isThermal
-      ? 0.045 * dim
+      ? 0.025 * dim
       : THREE.MathUtils.lerp(0.16, 0.06, hybridAmount) * dim;
     this.holoAccentWireMat.opacity = isThermal
-      ? 0.10 * dim
+      ? 0.06 * dim
       : THREE.MathUtils.lerp(0.34, 0.14, hybridAmount) * dim;
     this.combustorMat.uniforms.uIntensity.value = isThermal
-      ? 0.42 * dim * heatBoost
+      ? 0.16 * dim * heatBoost
       : THREE.MathUtils.lerp(0.96, 0.88, hybridAmount) * dim * heatBoost;
     this.combustorMat.uniforms.uHeat.value = this.thermalAnomaly ? 1.0 : this.thermalNorm;
-    this.combustorLight.intensity = (isThermal ? 0.06 : 0.10 + this.thermalNorm * 0.18) * dim;
+    this.combustorLight.intensity = (isThermal ? 0.04 : 0.10 + this.thermalNorm * 0.18) * dim;
     this.exhaustPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
     this.exhaustPlumeMat.uniforms.uHeat.value = this.thermalNorm;
+    this.exhaustPlumeMat.uniforms.uThermalMode.value = thermalFlag;
     this.exhaustInnerPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
     this.exhaustInnerPlumeMat.uniforms.uHeat.value = Math.min(1, this.thermalNorm + 0.18);
-    this.exhaustSmokeMat.opacity = (0.04 + this.rpmNorm * 0.11 + this.thermalNorm * 0.05) * dim;
+    this.exhaustInnerPlumeMat.uniforms.uThermalMode.value = thermalFlag;
+    this.exhaustSmokeMat.opacity = (0.04 + this.rpmNorm * 0.11 + this.thermalNorm * 0.05) * dim * (isThermal ? 0.45 : 1.0);
     if (this.bloomPass) {
       this.bloomPass.strength = isThermal
-        ? 0.075 * this.beamIntensity * dim
+        ? 0.045 * this.beamIntensity * dim
         : THREE.MathUtils.lerp(0.15, 0.065, hybridAmount) * this.beamIntensity * dim;
     }
 

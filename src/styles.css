@@ -576,14 +576,15 @@ body.is-camera-active {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: linear-gradient(
     90deg,
-    #0a0d3d 0%,
-    #143dc7 14%,
-    #009ee0 28%,
-    #14bd6b 44%,
-    #f2c20f 61%,
-    #fc4d05 78%,
-    #ff9e14 91%,
-    #fff0b8 100%
+    #0d0a47 0%,
+    #1240cc 14%,
+    #0099db 28%,
+    #0fb866 44%,
+    #ebb80a 58%,
+    #f04205 71%,
+    #c2140a 82%,
+    #ff8f0f 92%,
+    #ffeba3 100%
   );
 }
 .tl-ticks {
@@ -756,48 +757,60 @@ body.is-camera-active {
 .controls-panel {
   pointer-events: auto;
   position: fixed;
-  top: 66px;
-  right: max(22px, env(safe-area-inset-right));
-  width: min(312px, calc(100% - 32px));
-  max-height: calc(100vh - 150px);
+  top: 62px;
+  right: max(18px, env(safe-area-inset-right));
+  width: min(306px, calc(100% - 32px));
+  max-height: calc(100vh - 82px);
   overflow-y: auto;
-  background: rgba(8, 15, 26, 0.9);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 229, 255, 0.35) rgba(10, 18, 30, 0.2);
+  background: rgba(8, 15, 26, 0.92);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(0, 229, 255, 0.45);
   border-radius: 12px;
-  padding: 15px 16px 14px;
+  padding: 12px 14px 12px;
   z-index: 30;
   box-shadow: 0 22px 48px rgba(0, 0, 0, 0.72);
+}
+.controls-panel::-webkit-scrollbar {
+  width: 5px;
+}
+.controls-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+.controls-panel::-webkit-scrollbar-thumb {
+  background: rgba(0, 229, 255, 0.35);
+  border-radius: 99px;
 }
 .ctrl-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 .ctrl-eyebrow {
   margin: 0;
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.09em;
   color: var(--cyan);
 }
 .ctrl-title {
-  margin: 2px 0 0;
-  font-size: 1rem;
+  margin: 1px 0 0;
+  font-size: 0.94rem;
   color: #ffffff;
 }
 .ctrl-presets {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 5px;
-  margin: 11px 0 8px;
+  margin: 8px 0 6px;
 }
 .ctrl-layers {
   grid-template-columns: repeat(3, 1fr);
-  margin: 0 0 13px;
+  margin: 0 0 9px;
 }
 .ctrl-preset,
 .ctrl-layer {
@@ -825,7 +838,7 @@ body.is-camera-active {
 }
 .ctrl-row {
   display: block;
-  margin-bottom: 11px;
+  margin-bottom: 7px;
 }
 .ctrl-label-line {
   display: flex;
@@ -881,12 +894,12 @@ body.is-camera-active {
 .ctrl-toggles {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 6px;
+  margin-top: 9px;
 }
 .ctrl-toggles .tb-btn {
-  padding: 7px 10px;
-  font-size: 0.72rem;
+  padding: 6px 8px;
+  font-size: 0.7rem;
 }
 
 /* Modals */

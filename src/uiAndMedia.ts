@@ -701,12 +701,14 @@ export class UIAndMediaController {
 
   private updateThermalLegend(): void {
     const rpm = Number(this.ctrlRpm.value);
-    const rpmNorm = (rpm - 8000) / 8500;
+    const rpmNorm = Math.max(0, Math.min(1, (rpm - 8000) / 8500));
     const temp = Number(this.ctrlTemp.value);
+    const heatNorm = Math.max(0, Math.min(1, (temp - 450) / 400));
     const booster = Math.round(115 + rpmNorm * 85);
     const hpComp = Math.round(320 + rpmNorm * 240);
+    // Exact match to spatialCards.ts Combustion Chamber TIT formula (zero discrepancy!)
+    const peakTitK = Math.round(980 + heatNorm * 760);
     const turbine = Math.round(temp * 1.18 + 120);
-    const peakTitK = Math.round(temp + 273 + 435);
     this.tlT1.textContent = `${booster}°C`;
     this.tlT2.textContent = `${hpComp}°C`;
     this.tlT3.textContent = `${turbine}°C`;
@@ -717,7 +719,7 @@ export class UIAndMediaController {
     this.tlAnomalyTag.hidden = !anomalyActive;
   }
 
-  private syncParametersFromSliders(): void {
+  private syncParametersFromSliders(updateBlend = false): void {
     const rpm = Number(this.ctrlRpm.value);
     const rpmNorm = (rpm - 8000) / 8500;
     let temp = Number(this.ctrlTemp.value);
@@ -735,7 +737,11 @@ export class UIAndMediaController {
     document.getElementById('ctrl-temp-val')!.textContent = `${temp} °C`;
     document.getElementById('ctrl-explode-val')!.textContent = `${explode}%`;
     document.getElementById('ctrl-yaw-val')!.textContent = `${yaw}°`;
-    document.getElementById('ctrl-blend-val')!.textContent = `${blend}% Metal`;
+    if (updateBlend) {
+      this.portal.setHybridBlendTarget(blend / 100);
+    }
+    const isThermal = this.portal.getVisualLayer() === 'thermal';
+    document.getElementById('ctrl-blend-val')!.textContent = isThermal ? 'Thermal (Solid)' : `${blend}% Metal`;
     document.getElementById('ctrl-beam-val')!.textContent = `${beam}%`;
     document.getElementById('ctrl-maint-val')!.textContent = `${maint} Days`;
 
@@ -743,13 +749,12 @@ export class UIAndMediaController {
     this.portal.setThermalNormalized((temp - 450) / 400);
     this.portal.setExplodedFactor(explode / 100);
     this.portal.setManualYawDeg(yaw);
-    this.portal.setHybridBlendTarget(blend / 100);
     this.portal.setBeamIntensity(beam / 100);
     this.syncModeButton(this.portal.getVisualMode());
 
     this.cards.setParameterOverrides({
       rpm,
-      thermal: this.heatCoupled ? null : temp,
+      thermal: temp,
       maintDays: maint,
     });
     this.updateThermalLegend();
@@ -786,7 +791,7 @@ export class UIAndMediaController {
       this.syncParametersFromSliders();
     });
     this.on(this.ctrlBlend, 'input', () => {
-      this.syncParametersFromSliders();
+      this.syncParametersFromSliders(true);
       this.syncLayerButtons(this.portal.getVisualLayer());
     });
     this.on(this.ctrlBeam, 'input', () => this.syncParametersFromSliders());
@@ -809,7 +814,8 @@ export class UIAndMediaController {
         this.syncLayerButtons(layer);
         const pct = layer === 'hybrid' ? 100 : 0;
         this.ctrlBlend.value = String(pct);
-        document.getElementById('ctrl-blend-val')!.textContent = `${pct}% Metal`;
+        document.getElementById('ctrl-blend-val')!.textContent =
+          layer === 'thermal' ? 'Thermal (Solid)' : `${pct}% Metal`;
         this.syncModeButton(this.portal.getVisualMode());
       });
     });
@@ -960,6 +966,9 @@ export class UIAndMediaController {
   public updateTelemetry(r: TelemetryReading): void {
     this.latestReading = r;
     this.updateAriaMirror(r);
+    if (!this.thermalLegend.hidden) {
+      this.tlT4.textContent = `${Math.round(r.tit).toLocaleString('en-US')} K`;
+    }
     const active = this.cards.getSelectedCard();
     if (active && !this.detailDrawer.hidden) {
       this.renderDrawer(active);
@@ -1021,10 +1030,14 @@ export class UIAndMediaController {
     this.btnModeToggle.textContent = layer === 'thermal' ? 'Thermal' : isHolo ? 'Hologram' : 'Hybrid';
     this.btnModeToggle.setAttribute('aria-pressed', String(layer !== 'hybrid'));
     const blendPct = Math.round(this.portal.getHybridBlendTarget() * 100);
-    if (this.ctrlBlend && Math.abs(Number(this.ctrlBlend.value) - blendPct) > 2) {
+    const lbl = document.getElementById('ctrl-blend-val');
+    if (layer === 'thermal') {
+      if (lbl) lbl.textContent = 'Thermal (Solid)';
+    } else if (this.ctrlBlend && Math.abs(Number(this.ctrlBlend.value) - blendPct) > 2) {
       this.ctrlBlend.value = String(blendPct);
-      const lbl = document.getElementById('ctrl-blend-val');
       if (lbl) lbl.textContent = `${blendPct}% Metal`;
+    } else if (lbl) {
+      lbl.textContent = `${blendPct}% Metal`;
     }
     this.thermalLegend.hidden = layer !== 'thermal';
     if (layer === 'thermal') this.updateThermalLegend();

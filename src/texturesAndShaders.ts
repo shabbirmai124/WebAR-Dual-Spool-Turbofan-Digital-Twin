@@ -511,23 +511,25 @@ export const THERMAL_SOLID_FRAG = /* glsl */ `
   varying vec3 vWorldNormal;
   varying vec3 vEngineLocal;
 
-  // Calibrated scientific FLIR / Turbo thermography ramp (high contrast, zero milky white washout)
+  // Calibrated high-contrast scientific FLIR Ironbow / Turbo ramp (rich reds & oranges, NEVER pale washed-out cream)
   vec3 flirScientificRamp(float t) {
-    vec3 c0 = vec3(0.04, 0.05, 0.24); // ~15 C  cold ambient indigo
-    vec3 c1 = vec3(0.08, 0.24, 0.78); // ~60 C  intake cobalt blue
-    vec3 c2 = vec3(0.00, 0.62, 0.88); // ~170 C LP booster cyan
-    vec3 c3 = vec3(0.08, 0.74, 0.42); // ~330 C mid HP compressor emerald
-    vec3 c4 = vec3(0.95, 0.76, 0.06); // ~560 C hot HP compressor / exit yellow
-    vec3 c5 = vec3(0.99, 0.30, 0.02); // ~900 C turbine orange-red
-    vec3 c6 = vec3(1.00, 0.62, 0.08); // ~1250 C burner arch bright amber-orange
-    vec3 c7 = vec3(1.00, 0.94, 0.72); // ~1600 C peak flame / anomaly core
+    vec3 c0 = vec3(0.05, 0.04, 0.28); // ~15 C   cold ambient deep indigo
+    vec3 c1 = vec3(0.07, 0.25, 0.80); // ~60 C   intake cobalt blue
+    vec3 c2 = vec3(0.00, 0.60, 0.86); // ~170 C  LP booster cerulean cyan
+    vec3 c3 = vec3(0.06, 0.72, 0.40); // ~330 C  mid HP compressor emerald
+    vec3 c4 = vec3(0.92, 0.72, 0.04); // ~560 C  late HP compressor gold-yellow
+    vec3 c5 = vec3(0.94, 0.26, 0.02); // ~880 C  HP/LP turbine fiery vermilion orange-red
+    vec3 c6 = vec3(0.76, 0.08, 0.04); // ~1120 C hot liner crimson-red / deep orange
+    vec3 c7 = vec3(1.00, 0.56, 0.06); // ~1380 C burner core blazing amber-orange
+    vec3 c8 = vec3(1.00, 0.92, 0.64); // ~1650 C tightly localized peak flame / fault core
     if (t < 0.14) return mix(c0, c1, t / 0.14);
     if (t < 0.28) return mix(c1, c2, (t - 0.14) / 0.14);
     if (t < 0.44) return mix(c2, c3, (t - 0.28) / 0.16);
-    if (t < 0.61) return mix(c3, c4, (t - 0.44) / 0.17);
-    if (t < 0.78) return mix(c4, c5, (t - 0.61) / 0.17);
-    if (t < 0.91) return mix(c5, c6, (t - 0.78) / 0.13);
-    return mix(c6, c7, (t - 0.91) / 0.09);
+    if (t < 0.58) return mix(c3, c4, (t - 0.44) / 0.14);
+    if (t < 0.71) return mix(c4, c5, (t - 0.58) / 0.13);
+    if (t < 0.82) return mix(c5, c6, (t - 0.71) / 0.11);
+    if (t < 0.92) return mix(c6, c7, (t - 0.82) / 0.10);
+    return mix(c7, c8, (t - 0.92) / 0.08);
   }
 
   float computeBraytonTemp(vec3 p) {
@@ -535,50 +537,54 @@ export const THERMAL_SOLID_FRAG = /* glsl */ `
     float r = length(p.yz);
     float theta = atan(p.z, p.y); // matches right-handed rotateX(a) phase
 
-    // 1. Ambient intake & spinner stagnation warming
-    float intakeBase = 0.05 + uThrottle * 0.055;
-    float spinnerHub = smoothstep(0.036, 0.008, r) * (1.0 - smoothstep(-0.08, -0.02, x)) * 0.07;
+    // 1. Ambient intake & spinner stagnation warming (stays deep indigo/cobalt)
+    float intakeBase = 0.04 + uThrottle * 0.045;
+    float spinnerHub = smoothstep(0.034, 0.008, r) * (1.0 - smoothstep(-0.08, -0.02, x)) * 0.06;
 
-    // 2. LP Booster & Bypass OGV channel vs HP Axial Compressor (6 discrete compression stages)
-    float lpBoost = smoothstep(-0.072, -0.032, x) * (0.14 + uThrottle * 0.07);
-    float hpComp = smoothstep(-0.034, 0.022, x) * (0.31 + uThrottle * 0.13);
-    float stageSteps = sin((x + 0.034) * 520.0) * 0.024 *
+    // 2. LP Booster & Bypass OGV channel vs 6-stage HP Axial Compressor
+    float lpBoost = smoothstep(-0.072, -0.032, x) * (0.12 + uThrottle * 0.06);
+    float hpComp = smoothstep(-0.034, 0.022, x) * (0.28 + uThrottle * 0.11);
+    float stageSteps = sin((x + 0.034) * 520.0) * 0.028 *
       smoothstep(-0.042, -0.026, x) * (1.0 - smoothstep(0.015, 0.028, x));
 
-    // 3. 12-Burner Annular Combustor peak with real azimuthal 12-nozzle hot lobes
+    // 3. 12-Burner Annular Combustor peak tightly localized inside swirl-cup zone
     float burnerLobes = 0.5 + 0.5 * cos(theta * 12.0 + 0.18);
-    float combWindow = exp(-pow((x - 0.042) / 0.024, 2.0));
-    float combCore = combWindow * (0.30 + uHeat * 0.25) * (0.86 + burnerLobes * 0.18);
+    float combWindow = exp(-pow((x - 0.043) / 0.019, 2.0));
+    float combCore = combWindow * (0.28 + uHeat * 0.24) * (0.78 + burnerLobes * 0.26);
 
-    // Radial core-to-bypass thermal gradient (hot inner annulus, cold bypass outer duct)
-    float radialCore = exp(-pow(max(0.0, r - 0.026) / 0.030, 1.55));
-    float bypassCoolMask = smoothstep(0.046, 0.074, r) * (1.0 - smoothstep(0.022, 0.092, x));
+    // Radial core-to-bypass thermal gradient (hot inner core, cool bypass outer duct)
+    float radialCore = exp(-pow(max(0.0, r - 0.024) / 0.028, 1.55));
+    float bypassCoolMask = smoothstep(0.045, 0.073, r) * (1.0 - smoothstep(0.022, 0.088, x));
 
-    // 4. HP/LP Turbine expansion cooling & convergent exhaust nozzle
-    float turbineZone = smoothstep(0.052, 0.072, x) * (1.0 - smoothstep(0.112, 0.155, x) * 0.42);
-    float exhCooling = smoothstep(0.098, 0.165, x) * smoothstep(0.022, 0.052, r) * 0.22;
-    float nozzleTail = smoothstep(0.105, 0.162, x) * (1.0 - smoothstep(0.018, 0.040, r)) * 0.14;
+    // 4. HP/LP Turbine expansion cooling & distinct cooler chevron petals
+    float turbineZone = smoothstep(0.052, 0.072, x) * (1.0 - smoothstep(0.105, 0.148, x) * 0.52);
+    float exhCooling = smoothstep(0.092, 0.158, x) * smoothstep(0.018, 0.048, r) * 0.28;
+    float nozzleTail = smoothstep(0.108, 0.162, x) * (1.0 - smoothstep(0.014, 0.034, r)) * 0.10;
 
-    float temp = intakeBase + spinnerHub + (lpBoost + hpComp + stageSteps) * (0.45 + 0.55 * radialCore);
-    temp += combCore * (0.42 + 0.58 * exp(-pow(max(0.0, r - 0.034) / 0.026, 2.0)));
-    temp += turbineZone * (0.10 + uHeat * 0.12) * (0.55 + 0.45 * radialCore) + nozzleTail;
+    float temp = intakeBase + spinnerHub + (lpBoost + hpComp + stageSteps) * (0.42 + 0.58 * radialCore);
+    temp += combCore * (0.38 + 0.62 * exp(-pow(max(0.0, r - 0.033) / 0.022, 2.0)));
+    temp += turbineZone * (0.08 + uHeat * 0.10) * (0.50 + 0.50 * radialCore) + nozzleTail;
     temp -= exhCooling;
-    temp *= (1.0 - bypassCoolMask * 0.58);
+    temp *= (1.0 - bypassCoolMask * 0.62);
+
+    // Cap non-combustor exhaust & chevron temperatures so only peak burner lobes reach white-gold
+    float nonCombCap = mix(0.76, 1.0, exp(-pow((x - 0.043) / 0.024, 2.0)));
+    temp = min(temp, nonCombCap + uAnomaly * 0.25);
 
     // 5. Outer acoustic nacelle shroud, top pylon & lower finned accessory gearbox thermal barrier
     if (uIsCasing > 0.5) {
-      float combustorSoak = exp(-pow((x - 0.046) / 0.034, 2.0)) * 0.34 * (0.7 + uHeat * 0.4);
-      float exhaustSoak = smoothstep(0.068, 0.108, x) * 0.42;
-      float casingWall = smoothstep(0.048, 0.072, r);
-      float gearboxCool = smoothstep(-0.058, -0.072, p.y) * 0.55;
-      float pylonCool = smoothstep(0.072, 0.084, p.y) * 0.65;
-      float externalFactor = mix(1.0, 0.26 + combustorSoak + exhaustSoak, casingWall);
+      float combustorSoak = exp(-pow((x - 0.046) / 0.032, 2.0)) * 0.36 * (0.7 + uHeat * 0.4);
+      float exhaustSoak = smoothstep(0.068, 0.108, x) * 0.38;
+      float casingWall = smoothstep(0.047, 0.070, r);
+      float gearboxCool = smoothstep(-0.058, -0.072, p.y) * 0.58;
+      float pylonCool = smoothstep(0.072, 0.084, p.y) * 0.66;
+      float externalFactor = mix(1.0, 0.22 + combustorSoak + exhaustSoak, casingWall);
       temp = temp * externalFactor * (1.0 - gearboxCool * 0.55) * (1.0 - pylonCool * 0.5);
     }
 
     // 6. Subtle blade-tip aerodynamic friction warmth on rotor edges
     if (uIsBlade > 0.5) {
-      temp += smoothstep(0.045, 0.072, r) * (0.045 + uThrottle * 0.045) * (1.0 - smoothstep(-0.01, 0.05, x) * 0.6);
+      temp += smoothstep(0.046, 0.072, r) * (0.035 + uThrottle * 0.035) * (1.0 - smoothstep(-0.01, 0.05, x) * 0.65);
     }
 
     // 7. Localized pulsing white-hot Anomaly fault around Burner Can #1 (matches red anomaly marker)
@@ -586,7 +592,7 @@ export const THERMAL_SOLID_FRAG = /* glsl */ `
       vec3 faultPos = vec3(0.042, 0.039 * cos(0.42), 0.039 * sin(0.42));
       float dFault = length(p - faultPos);
       float pulse = 0.78 + 0.22 * sin(uTime * uDrift * 14.0);
-      temp += exp(-dFault * 34.0) * 0.52 * uAnomaly * pulse;
+      temp += exp(-dFault * 36.0) * 0.55 * uAnomaly * pulse;
     }
 
     return clamp(temp, 0.02, 1.0);
@@ -600,32 +606,30 @@ export const THERMAL_SOLID_FRAG = /* glsl */ `
     float temp = computeBraytonTemp(vEngineLocal);
     vec3 thermalCol = flirScientificRamp(temp);
 
-    // Dual-light engineering Lambert + subtle crevice contrast so EVERY blade, bolt & rib stays razor-sharp
+    // Dual-light engineering Lambert shading keeping every blade, bolt & rib razor-sharp
     vec3 L1 = normalize(vec3(0.35, 0.72, 0.58));
     vec3 L2 = normalize(vec3(-0.58, 0.30, 0.65));
     float diff1 = max(dot(N, L1), 0.0);
     float diff2 = max(dot(N, L2), 0.0);
     float ndv = abs(dot(N, V));
-    float rim = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.8);
+    float rim = pow(1.0 - clamp(ndv, 0.0, 1.0), 3.0);
 
-    // Specular edge glint (subtle metallic sheen reading geometry bevels)
+    // Subtle specular glint (never bleaches hot orange/red regions into pale cream!)
     vec3 H = normalize(L1 + V);
-    float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.18;
+    float spec = pow(max(dot(N, H), 0.0), 32.0) * 0.09 * (1.0 - smoothstep(0.55, 0.9, temp) * 0.65);
 
-    float shade = 0.42 + diff1 * 0.46 + diff2 * 0.26;
-    vec3 col = thermalCol * shade + vec3(0.95, 0.98, 1.0) * spec;
+    float shade = 0.44 + diff1 * 0.44 + diff2 * 0.24;
+    vec3 col = thermalCol * shade + vec3(0.95, 0.97, 1.0) * spec;
 
-    // Crisp extension-free FLIR isothermal contour lines every 10% temperature step (zero WebGL extension failures!)
+    // Crisp extension-free FLIR isothermal contour lines (dark contrast lines in hot zones so zero white washout!)
     float isoCoord = temp * 10.0;
     float dIso = abs(fract(isoCoord - 0.5) - 0.5);
-    float isoLine = (1.0 - smoothstep(0.0, 0.055, dIso)) * 0.34;
-    // Subtle dark hairline flanking each isotherm for razor-sharp engineering readability
-    float isoEdge = (1.0 - smoothstep(0.055, 0.11, dIso)) * 0.16;
-    col *= (1.0 - isoEdge);
-    col = mix(col, mix(vec3(0.04, 0.05, 0.10), thermalCol * 1.38 + vec3(0.24), 0.65), isoLine);
+    float isoLine = (1.0 - smoothstep(0.0, 0.048, dIso)) * 0.34;
+    vec3 contourCol = mix(thermalCol * 1.35 + vec3(0.10, 0.14, 0.22), vec3(0.06, 0.04, 0.08), smoothstep(0.45, 0.75, temp));
+    col = mix(col, contourCol, isoLine);
 
-    // Subtle crisp edge rim highlight tinted to local temperature (boosts blade silhouette separation)
-    col += (thermalCol * 0.38 + vec3(0.08, 0.12, 0.18)) * rim * 0.62;
+    // Temperature-tinted edge rim highlight (boosts silhouette separation without white halo)
+    col += thermalCol * 0.38 * rim;
 
     // Apply soft dimming when tracking is lost
     col *= uDim;
@@ -818,6 +822,7 @@ export const EXHAUST_PLUME_FRAG = /* glsl */ `
   uniform float uDrift;
   uniform float uThrottle;
   uniform float uHeat;
+  uniform float uThermalMode;
   varying vec2 vUv;
   varying vec3 vNormalView;
   varying vec3 vViewPos;
@@ -853,8 +858,17 @@ export const EXHAUST_PLUME_FRAG = /* glsl */ `
     baseCol = mix(baseCol, shockBlue, diamonds * 0.62 * smoothstep(0.45, 1.0, uThrottle));
     baseCol = mix(baseCol, whiteCore, (1.0 - smoothstep(0.0, 0.28, t)) * coreAlign * (0.45 + uHeat * 0.50) + diamonds * 0.55);
 
-    float strength = (0.16 + uThrottle * 0.54 + uHeat * 0.24);
+    // In Thermal FLIR mode, swap to rich translucent infrared crimson-orange wake so tailcone & chevrons NEVER bleach white!
+    vec3 irCore = vec3(1.00, 0.46, 0.06);
+    vec3 irMid = vec3(0.84, 0.14, 0.04);
+    vec3 irTail = vec3(0.28, 0.05, 0.16);
+    vec3 irCol = mix(irCore, irMid, smoothstep(0.05, 0.48, t));
+    irCol = mix(irCol, irTail, smoothstep(0.42, 0.95, t));
+    irCol += vec3(1.0, 0.72, 0.16) * diamonds * 0.45;
+    baseCol = mix(baseCol, irCol, uThermalMode);
+
+    float strength = (0.16 + uThrottle * 0.54 + uHeat * 0.24) * mix(1.0, 0.50, uThermalMode);
     float alpha = (axialEnv * coreAlign * noiseMod + diamonds * 0.36) * strength;
-    gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, 0.82));
+    gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, mix(0.82, 0.42, uThermalMode)));
   }
 `;
