@@ -38,8 +38,8 @@ export const CONFIG = {
   /** Local path to bundled Draco & Basis/KTX2 decoders (zero external CDN calls). */
   decoderBase: './decoders/',
 
-  /** Default visual mode on launch: 'holo' (translucent cyan/amber cutaway) or 'hybrid' (machined metal + holo). */
-  defaultVisualMode: 'holo' as VisualMode,
+  /** Default visual mode on launch: 'hybrid' (machined carbon/titanium metal + holo) or 'holo' (translucent cyan/amber cutaway). */
+  defaultVisualMode: 'hybrid' as VisualMode,
 
   /** Real-world meter scale dimensions. */
   scale: {
@@ -86,8 +86,8 @@ export const CONFIG = {
   /** Performance ceilings enforced across rendering setup. */
   performance: {
     maxPixelRatio: 1.75,
-    targetTriangles: 45000,
-    targetDrawCalls: 30,
+    targetTriangles: 95000,
+    targetDrawCalls: 45,
   },
 
   /** 4 crisp 2D glassmorphism HUD cards anchored to exact local coordinates on the turbine assembly. */
@@ -113,11 +113,11 @@ export const CONFIG = {
         { label: 'BEARING T:', key: 'bearingTemp', initial: '72°C' },
       ],
       description:
-        'Counter-rotating titanium low-pressure fan assembly driving primary intake airflow through 24 sweeping twisted airfoil blades.',
+        'High-bypass dual-spool fan assembly featuring 22 wide-chord S-swept carbon-composite blades with machined titanium leading-edge erosion sheaths, interlocking dovetail roots, spiral-marked spinner, and 22 retention clip tabs.',
       specs: [
-        { label: 'Shaft Topology', value: 'Dual-Spool Coaxial' },
-        { label: 'Fan Diameter', value: '124 mm (scaled)' },
-        { label: 'Blade Alloy', value: 'Ti-6Al-4V Forged' },
+        { label: 'Fan Blades', value: '22 S-Swept Composite' },
+        { label: 'Leading Edge', value: 'Ti-6Al-4V Sheath' },
+        { label: 'Booster / OGVs', value: '3-Stage LP / 40 OGVs' },
         { label: 'Redline Ceiling', value: '16,500 RPM' },
       ],
       range: [11000, 16500],
@@ -144,10 +144,10 @@ export const CONFIG = {
         { label: 'NOx:', key: 'nox', initial: 'LOW' },
       ],
       description:
-        'Annular high-density combustor core framed by glowing ceramic-matrix flame loops and amber-orange thermal containment manifolds.',
+        '12-burner annular combustor core fed by individual radial fuel-injector stems and exterior manifold ring, paired with ceramic-matrix flame arches and two exposed epicyclic bearing cages.',
       specs: [
+        { label: 'Burner Geometry', value: '12-Nozzle Annular' },
         { label: 'Liner Material', value: 'SiC Ceramic Matrix' },
-        { label: 'Cooling Strategy', value: 'Effusion Film Air' },
         { label: 'Chamber Pressure', value: '3.1 MPa Nominal' },
         { label: 'Thermal Margin', value: '+140 °C Buffer' },
       ],
@@ -174,11 +174,11 @@ export const CONFIG = {
         { label: 'ENTROPY:', key: 'entropy', initial: 'NOM' },
       ],
       description:
-        'Real-time Brayton cycle efficiency computed across multi-stage compressor pressure ratio, inlet enthalpy, and exhaust recovery.',
+        'Real-time Brayton cycle efficiency across a 6-stage counter-rotating HP axial compressor (308 rotor blades + 282 stators) with stepped drum spacers and labyrinth seals.',
       specs: [
-        { label: 'Cycle Type', value: 'Regenerative Brayton' },
+        { label: 'HP Compressor', value: '6-Stage (36→68 Blades)' },
         { label: 'Bypass Ratio', value: '9.8 : 1 High' },
-        { label: 'Recovery Loss', value: '< 1.4% Duct' },
+        { label: 'Turbine Stages', value: '2-Stage HP + 2-Stage LP' },
         { label: 'Target Band', value: '92.0 – 96.5%' },
       ],
       range: [88, 99],

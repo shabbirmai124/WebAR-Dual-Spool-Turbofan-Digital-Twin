@@ -39,6 +39,14 @@
 
         <div class="top-actions">
           <button
+            id="btn-gallery-top"
+            type="button"
+            class="mode-badge-btn"
+            data-ui-interactive
+          >
+            Gallery
+          </button>
+          <button
             id="btn-controls-top"
             type="button"
             class="mode-badge-btn"
@@ -80,8 +88,8 @@
       <!-- State 6: Compact Bottom Thumb Bar (Active Exploration) -->
       <nav id="thumb-bar" class="thumb-bar" data-ui-interactive aria-label="Portal controls" hidden>
         <button id="btn-relocate" type="button" class="tb-btn">Relocate</button>
-        <button id="btn-visual-mode" type="button" class="tb-btn is-active" aria-pressed="true">
-          Hologram
+        <button id="btn-visual-mode" type="button" class="tb-btn" aria-pressed="false">
+          Hybrid
         </button>
         <button
           id="btn-controls-bar"
@@ -91,6 +99,9 @@
           aria-controls="controls-panel"
         >
           Controls
+        </button>
+        <button id="btn-gallery-bar" type="button" class="tb-btn">
+          Gallery
         </button>
         <button id="btn-cards-toggle" type="button" class="tb-btn is-active" aria-pressed="true">
           Cards: On
@@ -155,8 +166,8 @@
         </div>
 
         <div class="ctrl-presets ctrl-layers" role="group" aria-label="Visual layer">
-          <button type="button" class="ctrl-layer is-active" data-layer="holo">Hologram</button>
-          <button type="button" class="ctrl-layer" data-layer="hybrid">Hybrid</button>
+          <button type="button" class="ctrl-layer" data-layer="holo">Hologram</button>
+          <button type="button" class="ctrl-layer is-active" data-layer="hybrid">Hybrid</button>
           <button type="button" class="ctrl-layer" data-layer="thermal">Thermal</button>
         </div>
 
@@ -203,9 +214,9 @@
         <label class="ctrl-row">
           <span class="ctrl-label-line">
             <span>Hologram / Metal</span>
-            <strong id="ctrl-blend-val" class="ctrl-readout">0% Metal</strong>
+            <strong id="ctrl-blend-val" class="ctrl-readout">100% Metal</strong>
           </span>
-          <input id="ctrl-blend" type="range" min="0" max="100" step="1" value="0" />
+          <input id="ctrl-blend" type="range" min="0" max="100" step="1" value="100" />
         </label>
 
         <label class="ctrl-row">
@@ -312,6 +323,28 @@
             <button id="btn-snap-download" type="button" class="btn-cyan">Download PNG</button>
             <button id="btn-snap-close" type="button" class="btn-glass">Close</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Metal View Engineering Render Gallery Modal -->
+      <div id="gallery-modal" class="modal-backdrop" data-ui-interactive hidden>
+        <div class="modal-surface modal-surface--gallery">
+          <button id="btn-gallery-close" type="button" class="drawer-close" aria-label="Close gallery">
+            ×
+          </button>
+          <p class="ctrl-eyebrow gallery-eyebrow">METAL VIEW ENGINEERING REFERENCE</p>
+          <h2 id="gallery-title" class="gallery-title">Hero Cutaway</h2>
+          <div class="gallery-stage">
+            <button id="btn-gallery-prev" type="button" class="gallery-nav gallery-nav--prev" aria-label="Previous render">
+              ‹
+            </button>
+            <img id="gallery-image" class="gallery-image" alt="Metal View turbofan engineering render" />
+            <button id="btn-gallery-next" type="button" class="gallery-nav gallery-nav--next" aria-label="Next render">
+              ›
+            </button>
+          </div>
+          <p id="gallery-caption" class="gallery-caption"></p>
+          <div id="gallery-thumbs" class="gallery-thumbs" role="tablist" aria-label="Select engineering render"></div>
         </div>
       </div>
 

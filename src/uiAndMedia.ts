@@ -17,6 +17,69 @@ export type AppUXState =
   | 'tracking-lost'
   | 'interrupted';
 
+const GALLERY_ITEMS: ReadonlyArray<{ src: string; title: string; caption: string }> = [
+  {
+    src: './assets/gallery/01_metal_hero_cutaway.jpg',
+    title: '01 · Hero Titanium Cutaway',
+    caption:
+      'Full 115° stepped cutaway displaying the machined gunmetal acoustic nacelle, wide-chord fan, 6-stage HP compressor, 12-burner annular combustor, and optical cyan pedestal.',
+  },
+  {
+    src: './assets/gallery/02_metal_fan_blades.jpg',
+    title: '02 · 22 Wide-Chord S-Swept Fan Blades',
+    caption:
+      'Macro front intake showing woven carbon-composite blades (56° root to 18° tip), Ti-6Al-4V leading-edge erosion sheaths, interlocking dovetail platforms, painted safety swirl, and 22 clip tabs.',
+  },
+  {
+    src: './assets/gallery/03_metal_compressor_stages.jpg',
+    title: '03 · 6-Stage HP Axial Compressor',
+    caption:
+      'Counter-rotating HP spool stepping from 36 to 68 blades per stage (308 rotor blades + 272 opposite-pitch stators) with stepped drum spacers and VIGV actuator rail.',
+  },
+  {
+    src: './assets/gallery/04_metal_combustor_cutaway.jpg',
+    title: '04 · 12-Burner Annular Combustor Core',
+    caption:
+      'Toroidal SiC ceramic-matrix liner housing 12 swirl-cup burner arches fed by radial fuel-injector stems and an exterior manifold ring at 644 °C nominal.',
+  },
+  {
+    src: './assets/gallery/05_metal_exhaust_turbine.jpg',
+    title: '05 · HP/LP Turbine & Scalloped Chevrons',
+    caption:
+      '2-stage HP + 2-stage LP shrouded turbine, 3 NGV rings, 12 radial airfoil exhaust struts, double-walled convergent nozzle, 16 beveled chevron petals, and ribbed tailcone.',
+  },
+  {
+    src: './assets/gallery/06_metal_exploded_assembly.jpg',
+    title: '06 · Exploded Dual-Spool Assembly',
+    caption:
+      'Longitudinal axial separation of the spinner cone, fan disk, booster/compressor, combustor core, and exhaust nozzle mirroring the live Exploded View slider.',
+  },
+  {
+    src: './assets/gallery/07_metal_ogv_booster.jpg',
+    title: '07 · Core Splitter, 40 OGVs & LP Booster',
+    caption:
+      'Bypass core flow splitter lip separating cold bypass air across 40 cambered Outlet Guide Vanes from the 3-stage LP booster compressor (32/36/42 rotors).',
+  },
+  {
+    src: './assets/gallery/08_metal_bearing_shaft.jpg',
+    title: '08 · Coaxial Dual-Spool & Bearing Cage',
+    caption:
+      'Nested LP inner shaft and HP outer drum separated by labyrinth knife-edge seal collars and two 16-ball epicyclic roller bearing cages orbiting at 0.46× shaft speed.',
+  },
+  {
+    src: './assets/gallery/09_metal_gearbox_hydraulics.jpg',
+    title: '09 · Finned Accessory Gearbox & Hydraulics',
+    caption:
+      'CNC-machined lower accessory gearbox featuring longitudinal cooling fins, mounting pylons, side pump housing, bleed-air ducts, and VIGV pushrod lines.',
+  },
+  {
+    src: './assets/gallery/10_metal_blueprint_hud.jpg',
+    title: '10 · Full Metal View HUD Studio',
+    caption:
+      'Complete Desk Hologram Portal desktop experience coupling real-time 1 Hz aerospace telemetry cards and SVG elbow leaders to exact 3D sub-assembly anchors.',
+  },
+];
+
 /** Pluggable analytics hook (no external beacons; safe no-op console hook in dev). */
 export function trackEvent(name: string, detail?: Record<string, unknown>): void {
   try {
@@ -99,6 +162,12 @@ export class UIAndMediaController {
   private readonly btnAutoSpin: HTMLButtonElement;
   private readonly btnCoupledHeat: HTMLButtonElement;
   private readonly btnResetAll: HTMLButtonElement;
+  private readonly galleryModal: HTMLElement;
+  private readonly galleryImage: HTMLImageElement;
+  private readonly galleryTitle: HTMLElement;
+  private readonly galleryCaption: HTMLElement;
+  private readonly galleryThumbs: HTMLElement;
+  private galleryIndex = 0;
 
   private cleanupFns: Array<() => void> = [];
 
@@ -149,6 +218,13 @@ export class UIAndMediaController {
     this.btnAutoSpin = get<HTMLButtonElement>('btn-ctrl-autospin');
     this.btnCoupledHeat = get<HTMLButtonElement>('btn-ctrl-sync');
     this.btnResetAll = get<HTMLButtonElement>('btn-ctrl-reset');
+    this.galleryModal = get('gallery-modal');
+    this.galleryImage = get<HTMLImageElement>('gallery-image');
+    this.galleryTitle = get('gallery-title');
+    this.galleryCaption = get('gallery-caption');
+    this.galleryThumbs = get('gallery-thumbs');
+
+    this.buildGalleryThumbs();
 
     // Optional Apple AR Quick Look launcher shows only when CONFIG.usdzModelUrl is provided
     if (CONFIG.usdzModelUrl) {
@@ -158,6 +234,7 @@ export class UIAndMediaController {
 
     this.syncMuteButton();
     this.syncModeButton(this.portal.getVisualMode());
+    this.syncLayerButtons(this.portal.getVisualLayer());
     this.updateModeBadge();
     this.isolateAllUIInteractions();
     this.bindEvents();
@@ -344,6 +421,28 @@ export class UIAndMediaController {
     });
     this.on(document.getElementById('btn-snap-download')!, 'click', () => this.downloadSnapshot());
 
+    // Engineering Gallery modal
+    this.on(document.getElementById('btn-gallery-top')!, 'click', () => {
+      this.audio.unlock();
+      this.openGallery(this.galleryIndex);
+    });
+    this.on(document.getElementById('btn-gallery-bar')!, 'click', () => {
+      this.audio.unlock();
+      this.openGallery(this.galleryIndex);
+    });
+    this.on(document.getElementById('btn-gallery-close')!, 'click', () => {
+      this.galleryModal.hidden = true;
+    });
+    this.on(document.getElementById('btn-gallery-prev')!, 'click', () => {
+      this.showGalleryItem(this.galleryIndex - 1);
+    });
+    this.on(document.getElementById('btn-gallery-next')!, 'click', () => {
+      this.showGalleryItem(this.galleryIndex + 1);
+    });
+    this.on(this.galleryModal, 'click', (e) => {
+      if (e.target === this.galleryModal) this.galleryModal.hidden = true;
+    });
+
     // Resume card after interruption
     this.on(document.getElementById('btn-resume')!, 'click', () => {
       this.audio.unlock();
@@ -448,21 +547,72 @@ export class UIAndMediaController {
       this.tracking.resetStudioCamera();
       this.ctrlYaw.value = '0';
       document.getElementById('ctrl-yaw-val')!.textContent = '0°';
+    } else if (e.key === 'g' || e.key === 'G') {
+      this.openGallery(this.galleryIndex);
+    } else if (e.key === 'ArrowLeft' && !this.galleryModal.hidden) {
+      this.showGalleryItem(this.galleryIndex - 1);
+    } else if (e.key === 'ArrowRight' && !this.galleryModal.hidden) {
+      this.showGalleryItem(this.galleryIndex + 1);
     } else if (e.key === 'Escape') {
       this.closeDrawer();
       this.setControlsOpen(false);
       this.qrModal.hidden = true;
       this.snapshotModal.hidden = true;
+      this.galleryModal.hidden = true;
     }
   }
 
   private setControlsOpen(open: boolean): void {
     this.controlsOpen = open;
     this.controlsPanel.hidden = !open;
+    this.overlay.classList.toggle('is-controls-open', open);
     this.btnControlsTop.setAttribute('aria-expanded', String(open));
     this.btnControlsBar.setAttribute('aria-expanded', String(open));
     this.btnControlsTop.classList.toggle('is-active', open);
     this.btnControlsBar.classList.toggle('is-active', open);
+  }
+
+  private buildGalleryThumbs(): void {
+    this.galleryThumbs.innerHTML = '';
+    GALLERY_ITEMS.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'gallery-thumb';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-label', item.title);
+      btn.innerHTML = `<img src="${item.src}" alt="${item.title}" loading="lazy" />`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.showGalleryItem(idx);
+      });
+      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+      btn.addEventListener('beforexrselect', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      this.galleryThumbs.appendChild(btn);
+    });
+  }
+
+  private openGallery(index: number): void {
+    this.audio.playCardClick();
+    this.showGalleryItem(index);
+    this.galleryModal.hidden = false;
+  }
+
+  private showGalleryItem(index: number): void {
+    const n = GALLERY_ITEMS.length;
+    this.galleryIndex = ((index % n) + n) % n;
+    const item = GALLERY_ITEMS[this.galleryIndex];
+    this.galleryImage.src = item.src;
+    this.galleryImage.alt = item.title;
+    this.galleryTitle.textContent = item.title;
+    this.galleryCaption.textContent = item.caption;
+    this.galleryThumbs.querySelectorAll<HTMLButtonElement>('.gallery-thumb').forEach((b, i) => {
+      b.classList.toggle('is-active', i === this.galleryIndex);
+      b.setAttribute('aria-selected', String(i === this.galleryIndex));
+    });
   }
 
   private toggleControlsPanel(): void {
@@ -472,6 +622,7 @@ export class UIAndMediaController {
   }
 
   private applyControlPreset(preset: string): void {
+    const curBlend = Number(this.ctrlBlend.value);
     const presets: Record<
       string,
       {
@@ -485,11 +636,11 @@ export class UIAndMediaController {
         anomaly: boolean;
       }
     > = {
-      idle: { rpm: 9200, temp: 492, yaw: 0, explode: 0, blend: 0, beam: 75, maint: 22, anomaly: false },
-      nominal: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: 0, beam: 100, maint: 14, anomaly: false },
-      afterburner: { rpm: 16400, temp: 812, yaw: 0, explode: 0, blend: 0, beam: 135, maint: 8, anomaly: false },
-      anomaly: { rpm: 15850, temp: 792, yaw: 0, explode: 22, blend: 0, beam: 120, maint: 3, anomaly: true },
-      reset: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: 0, beam: 100, maint: 14, anomaly: false },
+      idle: { rpm: 9200, temp: 492, yaw: 0, explode: 0, blend: curBlend, beam: 75, maint: 22, anomaly: false },
+      nominal: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: curBlend, beam: 100, maint: 14, anomaly: false },
+      afterburner: { rpm: 16400, temp: 812, yaw: 0, explode: 0, blend: curBlend, beam: 135, maint: 8, anomaly: false },
+      anomaly: { rpm: 15850, temp: 792, yaw: 0, explode: 22, blend: curBlend, beam: 120, maint: 3, anomaly: true },
+      reset: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: 100, beam: 100, maint: 14, anomaly: false },
     };
     const cfg = presets[preset] || presets.nominal;
     this.heatCoupled = preset !== 'afterburner' && preset !== 'anomaly';
@@ -514,8 +665,8 @@ export class UIAndMediaController {
       this.btnStream.setAttribute('aria-pressed', 'false');
       this.btnStream.classList.remove('is-active');
       this.btnStream.textContent = 'Airflow: Off';
-      this.portal.setVisualLayer('holo');
-      this.syncLayerButtons('holo');
+      this.portal.setVisualLayer('hybrid');
+      this.syncLayerButtons('hybrid');
       this.portal.resetTransform();
       this.tracking.resetStudioCamera();
     }
@@ -621,7 +772,7 @@ export class UIAndMediaController {
         const layer = (btn.dataset.layer as 'holo' | 'hybrid' | 'thermal') || 'holo';
         this.portal.setVisualLayer(layer);
         this.syncLayerButtons(layer);
-        const pct = layer === 'hybrid' ? 92 : 0;
+        const pct = layer === 'hybrid' ? 100 : 0;
         this.ctrlBlend.value = String(pct);
         document.getElementById('ctrl-blend-val')!.textContent = `${pct}% Metal`;
         this.syncModeButton(this.portal.getVisualMode());

@@ -10,6 +10,7 @@ export interface ProceduralTextureSet {
   lightSpill: THREE.CanvasTexture;
   deskGrid: THREE.CanvasTexture;
   moteSprite: THREE.CanvasTexture;
+  smokePuff: THREE.CanvasTexture;
   labBackdrop: THREE.CanvasTexture;
 }
 
@@ -195,6 +196,29 @@ export function createProceduralTextureSet(maxAniso: number): ProceduralTextureS
   const moteSprite = new THREE.CanvasTexture(mC);
   moteSprite.colorSpace = THREE.SRGBColorSpace;
 
+  // 6B. Soft multi-lobed organic exhaust smoke / heat-haze puff sprite
+  const [smC, smCtx] = makeCanvas(128, 128);
+  smCtx.clearRect(0, 0, 128, 128);
+  const lobes: Array<[number, number, number, number]> = [
+    [64, 64, 58, 0.50],
+    [48, 56, 38, 0.34],
+    [78, 68, 40, 0.32],
+    [60, 78, 34, 0.28],
+    [72, 48, 32, 0.26],
+  ];
+  for (const [lx, ly, lr, la] of lobes) {
+    const sg = smCtx.createRadialGradient(lx, ly, 2, lx, ly, lr);
+    sg.addColorStop(0.0, `rgba(215, 224, 236, ${la})`);
+    sg.addColorStop(0.45, `rgba(148, 163, 184, ${(la * 0.48).toFixed(2)})`);
+    sg.addColorStop(1.0, 'rgba(90, 104, 122, 0)');
+    smCtx.fillStyle = sg;
+    smCtx.beginPath();
+    smCtx.arc(lx, ly, lr, 0, Math.PI * 2);
+    smCtx.fill();
+  }
+  const smokePuff = new THREE.CanvasTexture(smC);
+  smokePuff.colorSpace = THREE.SRGBColorSpace;
+
   // 7. Rich dark blurred aerospace lab environment backdrop (matching reference depth & bokeh!)
   const [lbC, lbCtx] = makeCanvas(1600, 800);
   const bgGrad = lbCtx.createLinearGradient(0, 0, 0, 800);
@@ -315,6 +339,7 @@ export function createProceduralTextureSet(maxAniso: number): ProceduralTextureS
     lightSpill,
     deskGrid,
     moteSprite,
+    smokePuff,
     labBackdrop,
   };
 }
@@ -335,24 +360,52 @@ export const HOLO_SHELL_VERT = /* glsl */ `
       pos.x += sin(position.y * 120.0 + uTime * 48.0) * uGlitch * 0.004;
     }
     vec4 wp = modelMatrix * vec4(pos, 1.0);
+    #ifdef USE_INSTANCING
+      wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+    #endif
     vWorldPos = wp.xyz;
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vec3 n = normal;
+    #ifdef USE_INSTANCING
+      n = mat3(instanceMatrix) * n;
+    #endif
+    vWorldNormal = normalize(mat3(modelMatrix) * n);
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
-/** Sharp razor-edge Fresnel hologram glass shader — centers stay clear so internal blades POP! */
+/** Sharp razor-edge Fresnel hologram glass shader + real-time axial FLIR/CFD thermal physics ramp! */
 export const HOLO_SHELL_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uDrift;
   uniform float uOpacity;
   uniform float uFresnelPow;
   uniform float uGlitch;
+  uniform float uThermalMode;
+  uniform float uHeat;
+  uniform float uThrottle;
+  uniform vec3 uTurbineOrigin;
+  uniform vec3 uTurbineAxis;
+  uniform float uTurbineScale;
   uniform vec3 uColorEdge;
   uniform vec3 uColorCore;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
+
+  // Physically inspired FLIR Ironbow / CFD thermographic colormap (t in 0..1)
+  vec3 thermalRamp(float t) {
+    vec3 c0 = vec3(0.06, 0.14, 0.58); // 288 K ambient intake blue
+    vec3 c1 = vec3(0.00, 0.62, 0.92); // compression cyan
+    vec3 c2 = vec3(0.12, 0.88, 0.58); // mid-stage adiabatic green
+    vec3 c3 = vec3(1.00, 0.86, 0.14); // hot compressor yellow
+    vec3 c4 = vec3(1.00, 0.34, 0.04); // turbine orange-red
+    vec3 c5 = vec3(1.00, 0.97, 0.82); // peak combustor incandescent white-gold
+    if (t < 0.22) return mix(c0, c1, t / 0.22);
+    if (t < 0.44) return mix(c1, c2, (t - 0.22) / 0.22);
+    if (t < 0.66) return mix(c2, c3, (t - 0.44) / 0.22);
+    if (t < 0.84) return mix(c3, c4, (t - 0.66) / 0.18);
+    return mix(c4, c5, (t - 0.84) / 0.16);
+  }
 
   void main() {
     vec3 N = normalize(vWorldNormal);
@@ -360,17 +413,44 @@ export const HOLO_SHELL_FRAG = /* glsl */ `
     float ndv = abs(dot(N, V));
     float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), uFresnelPow);
 
-    float scan = 0.88 + 0.12 * sin(vWorldPos.y * 160.0 - uTime * uDrift * 2.8);
-    float microScan = 0.94 + 0.06 * sin(vWorldPos.y * 580.0 - uTime * uDrift * 2.0);
+    // Exact axial coordinate along engine centerline (works identically for instanced blades, yaw, zoom & exploded view!)
+    vec3 rel = (vWorldPos - uTurbineOrigin) / max(0.001, uTurbineScale);
+    float x = dot(rel, normalize(uTurbineAxis));
+    float rad = length(rel - uTurbineAxis * x);
 
-    vec3 col = mix(uColorCore, uColorEdge, fresnel);
-    // Keep faces clear and edges razor-bright cyan — NEVER clips additive layers to pure white!
-    float baseAlpha = mix(0.04, 0.72, fresnel);
-    float alpha = baseAlpha * scan * microScan * uOpacity;
+    float scan = 0.89 + 0.11 * sin(vWorldPos.y * 170.0 - uTime * uDrift * 2.8);
+    float microScan = 0.94 + 0.06 * sin(vWorldPos.y * 620.0 - uTime * uDrift * 2.0);
+    // Travelling holographic LiDAR sweep plane racing front-to-back along engine axis
+    float sweepPos = mix(-0.16, 0.18, fract(uTime * uDrift * 0.28));
+    float sweep = exp(-pow((x - sweepPos) * 38.0, 2.0)) * 0.60;
+
+    // --- Standard Hologram Mode ---
+    vec3 holoCol = mix(uColorCore, uColorEdge, fresnel) + vec3(0.45, 0.96, 1.0) * sweep * 0.72;
+    float holoAlpha = mix(0.055, 0.78, fresnel) * scan * microScan * uOpacity + sweep * 0.22 * uOpacity;
+
+    // --- Real-Time FLIR / CFD Thermographic Physics Mode ---
+    // Physically meaningful axial temperature T(x):
+    // rises across LP/HP compressor -> peaks in combustor (x ~ 0.042) -> cools slightly through HPT/LPT expansion
+    float compHeat = smoothstep(-0.125, 0.025, x) * (0.58 + uThrottle * 0.22);
+    float combPeak = exp(-pow((x - 0.042) / 0.036, 2.0)) * (0.36 + uHeat * 0.42);
+    float exhTail = smoothstep(0.02, 0.07, x) * (0.24 + uHeat * 0.28) * (1.0 - smoothstep(0.09, 0.18, x) * 0.35);
+    float radialCore = exp(-rad * 14.0) * 0.16;
+    float tempNorm = clamp(compHeat * 0.65 + combPeak + exhTail * 0.45 + radialCore, 0.0, 1.0);
+
+    vec3 flirCol = thermalRamp(tempNorm);
+    // Crisp FLIR isothermal contour bands marking every ~10% temperature step
+    float isoBand = smoothstep(0.92, 0.98, abs(sin(tempNorm * 31.4159))) * 0.28;
+    flirCol += vec3(0.95, 0.98, 1.0) * isoBand;
+    // Cool crisp silhouette highlights so internal rotors stay legible through the heat field
+    float flirAlpha = mix(0.14, 0.86, fresnel * 0.75 + 0.25 * tempNorm) * (0.85 + isoBand * 0.5) * uOpacity;
+
+    vec3 col = mix(holoCol, flirCol, uThermalMode);
+    float alpha = mix(holoAlpha, flirAlpha, uThermalMode);
+
     if (uGlitch > 0.001) {
       alpha += uGlitch * 0.16 * abs(sin(vWorldPos.y * 240.0 + uTime * 40.0));
     }
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.65));
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.72));
   }
 `;
 
@@ -397,25 +477,71 @@ export const COMBUSTOR_FRAG = /* glsl */ `
   varying vec3 vWorldNormal;
   varying vec2 vUv;
 
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      p = p * 2.07 + vec2(13.1, 7.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
   void main() {
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(cameraPosition - vWorldPos);
     float ndv = abs(dot(N, V));
-    float rim = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.6);
-    float speed = 2.8 + uHeat * 4.2;
-    float n1 = sin(vWorldPos.x * 95.0 + uTime * uDrift * speed) * cos(vWorldPos.z * 85.0 - uTime * uDrift * 2.5);
-    float flicker = 0.90 + 0.10 * n1;
-    float turb = 0.84 + 0.16 * sin(vUv.x * 34.0 - uTime * uDrift * (speed + 1.5));
+    // Soft feathered silhouette so flames dissolve organically with ZERO hard tube edges
+    float edgeSoft = pow(clamp(ndv, 0.0, 1.0), 1.65);
 
-    // Rich saturated molten orange-amber — NO blinding white-cream blowout!
-    vec3 deepEmber = vec3(0.86, 0.22, 0.01);
-    vec3 heroOrange = vec3(1.0, 0.45, 0.04);  // #ff730a
-    vec3 brightAmber = vec3(1.0, 0.68, 0.14); // #ffad24
+    // vUv.y along flame cone: 1.0 at swirl-cup tip (root) -> 0.0 at downstream turbine exit
+    float axial = clamp(1.0 - vUv.y, 0.0, 1.0);
+    float speed = 2.6 + uHeat * 4.4;
 
-    vec3 col = mix(deepEmber, heroOrange, clamp(turb * 0.65 + uHeat * 0.25, 0.0, 1.0));
-    col = mix(col, brightAmber, rim * 0.55 + pow(ndv, 3.0) * 0.28 * uHeat);
+    // Multi-octave advected value noise flowing downstream from swirl cup to NGVs
+    vec2 flowUv = vec2(vUv.x * 6.0, axial * 4.2 - uTime * uDrift * speed);
+    float n1 = fbm(flowUv);
+    float n2 = fbm(flowUv * 1.9 + vec2(n1 * 1.4, -uTime * uDrift * speed * 0.65));
+    float turb = clamp(n1 * 0.58 + n2 * 0.42, 0.0, 1.0);
 
-    float alpha = (0.38 + rim * 0.48) * flicker * uIntensity;
+    // Realistic kerosene-air jet combustion envelope: fast ramp at swirl cup, silky fade into NGVs
+    float env = smoothstep(0.0, 0.16, axial) * (1.0 - smoothstep(0.55, 1.0, axial));
+    float flicker = 0.90 + 0.10 * sin(uTime * uDrift * 13.0 + vUv.x * 12.5);
+
+    // Authentic stoichiometric blackbody color ramp:
+    // blue-white fuel-air ignition root -> incandescent white-gold core -> molten orange-amber body -> deep soot-crimson tail
+    vec3 ignBlue = vec3(0.42, 0.72, 1.00);
+    vec3 whiteCore = vec3(1.00, 0.95, 0.78);
+    vec3 amber = vec3(1.00, 0.56, 0.10);
+    vec3 moltenOrange = vec3(0.95, 0.28, 0.02);
+    vec3 deepEmber = vec3(0.45, 0.07, 0.01);
+
+    vec3 col = mix(deepEmber, moltenOrange, smoothstep(0.12, 0.68, turb + uHeat * 0.18));
+    col = mix(col, amber, smoothstep(0.35, 0.85, edgeSoft * 0.75 + turb * 0.45) * (0.55 + uHeat * 0.45));
+    col = mix(col, whiteCore, smoothstep(0.02, 0.34, 1.0 - axial) * edgeSoft * (0.45 + 0.5 * uHeat));
+    // Crisp subtle blue-violet primary zone flash right at swirl-cup atomizer exit
+    float primaryZone = smoothstep(0.24, 0.0, axial) * smoothstep(0.0, 0.06, axial);
+    col = mix(col, ignBlue, primaryZone * 0.48);
+
+    float alpha = env * edgeSoft * (0.42 + turb * 0.78) * flicker * uIntensity * 0.82;
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
   }
 `;
@@ -488,5 +614,67 @@ export const APERTURE_FRAG = /* glsl */ `
     float intensity = (centerDot + r1 * 0.9 + r2 * 0.68 + r3 * 0.92 + r4 * 1.05 + segA * 0.54 + segB * 0.42 + ticks) * uGlow;
     vec3 col = mix(uCyan, vec3(0.80, 0.99, 1.0), clamp(centerDot * 0.65, 0.0, 1.0));
     gl_FragColor = vec4(col, clamp(intensity * 0.88, 0.0, 0.96));
+  }
+`;
+
+/** Realistic volumetric jet exhaust plume with standing Mach shock diamonds & shear-layer heat turbulence */
+export const EXHAUST_PLUME_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  void main() {
+    vUv = uv;
+    vLocalPos = position;
+    vNormalView = normalize(normalMatrix * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewPos = -mvPos.xyz;
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+export const EXHAUST_PLUME_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uDrift;
+  uniform float uThrottle;
+  uniform float uHeat;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+
+  void main() {
+    // rotateZ(+PI/2) puts vUv.y = 1.0 at front nozzle lip (-X) and 0.0 at aft tip (+X), so flip:
+    float t = 1.0 - clamp(vUv.y, 0.0, 1.0);
+    float coreAlign = pow(abs(dot(normalize(vNormalView), normalize(vViewPos))), 1.45);
+
+    // High-speed axial flow & shear turbulence
+    float flow = uTime * uDrift * (10.0 + uThrottle * 15.0);
+    float turb = sin(t * 28.0 - flow + sin(vUv.x * 18.85) * 1.4) * 0.5 + 0.5;
+    float shimmer = cos(t * 56.0 - flow * 1.65 + vUv.x * 37.7) * 0.5 + 0.5;
+
+    // Standing Mach shock diamond wave nodes shaped smoothly into crisp supersonic cones
+    float axialWave = sin((t * 17.5 - uTime * uDrift * 1.4) * 3.14159 * 0.5);
+    float diamondShape = pow(max(0.0, axialWave), 5.0) * pow(coreAlign, 2.2);
+    float shockMask = smoothstep(0.02, 0.14, t) * (1.0 - smoothstep(0.30, 0.78, t));
+    float diamonds = diamondShape * shockMask * (0.24 + uThrottle * 0.88);
+
+    // Smooth entry right inside chevrons & long feathered aerodynamic dissipation aft
+    float axialEnv = smoothstep(0.0, 0.07, t) * pow(1.0 - t, 1.65);
+    float noiseMod = 0.74 + turb * 0.18 + shimmer * 0.14;
+
+    // Authentic jet kerosene/afterburner thermal gradient: white-gold -> blue-cyan shock -> amber heat tail
+    vec3 whiteCore = vec3(1.00, 0.96, 0.84);
+    vec3 shockBlue = vec3(0.42, 0.82, 1.00);
+    vec3 jetOrange = vec3(1.00, 0.42, 0.06);
+    vec3 deepHeat = vec3(0.40, 0.12, 0.03);
+
+    vec3 baseCol = mix(jetOrange, deepHeat, smoothstep(0.18, 0.88, t));
+    baseCol = mix(baseCol, shockBlue, diamonds * 0.62 * smoothstep(0.45, 1.0, uThrottle));
+    baseCol = mix(baseCol, whiteCore, (1.0 - smoothstep(0.0, 0.28, t)) * coreAlign * (0.45 + uHeat * 0.50) + diamonds * 0.55);
+
+    float strength = (0.16 + uThrottle * 0.54 + uHeat * 0.24);
+    float alpha = (axialEnv * coreAlign * noiseMod + diamonds * 0.36) * strength;
+    gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, 0.82));
   }
 `;

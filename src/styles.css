@@ -195,10 +195,29 @@ body.is-camera-active {
 .holo-card--top-right {
   top: 14%;
   right: clamp(18px, 5vw, 96px);
+  transition:
+    right 0.22s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    opacity 0.2s ease,
+    transform 0.2s ease;
 }
 .holo-card--bottom-right {
   top: 51%;
   right: clamp(18px, 5vw, 96px);
+  transition:
+    right 0.22s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+@media (min-width: 1120px) {
+  #ui-overlay.is-controls-open .holo-card--top-right,
+  #ui-overlay.is-controls-open .holo-card--bottom-right {
+    right: 348px;
+  }
 }
 
 /* Precision corner L-brackets matching exact reference look */
@@ -280,6 +299,11 @@ body.is-camera-active {
   border-color: rgba(255, 176, 32, 0.62);
   background: rgba(255, 176, 32, 0.16);
   color: #fcd34d;
+}
+.hc-pill[data-tone='warning'] {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(220, 38, 38, 0.22);
+  color: #fca5a5;
 }
 
 .hc-body {
@@ -400,6 +424,11 @@ body.is-camera-active {
 .hc-footer strong {
   color: #e2e8f0;
   font-weight: 600;
+}
+.hc-footer--grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 12px;
 }
 
 /* Landing Card floating gracefully below pedestal */
@@ -836,6 +865,111 @@ body.is-camera-active {
   border-radius: 10px;
   margin-bottom: 14px;
   border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+/* Metal View Engineering Gallery Lightbox */
+.modal-surface--gallery {
+  position: relative;
+  max-width: min(920px, calc(100vw - 32px));
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  text-align: left;
+  padding: 20px 22px 18px;
+}
+.gallery-eyebrow {
+  margin-bottom: 2px;
+}
+.gallery-title {
+  margin: 0 0 12px;
+  font-size: 1.2rem;
+  color: #ffffff;
+  padding-right: 36px;
+}
+.gallery-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #040811;
+  border: 1px solid rgba(0, 229, 255, 0.24);
+  border-radius: 10px;
+  overflow: hidden;
+  min-height: 220px;
+}
+.gallery-image {
+  display: block;
+  width: 100%;
+  max-height: 54vh;
+  object-fit: contain;
+}
+.gallery-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(8, 15, 26, 0.8);
+  color: #e2e8f0;
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.gallery-nav:hover {
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+.gallery-nav--prev {
+  left: 12px;
+}
+.gallery-nav--next {
+  right: 12px;
+}
+.gallery-caption {
+  margin: 10px 0 12px;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+.gallery-thumbs {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+.gallery-thumb {
+  appearance: none;
+  padding: 0;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background: #070d18;
+  overflow: hidden;
+  cursor: pointer;
+  opacity: 0.6;
+  aspect-ratio: 16 / 10;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+.gallery-thumb:hover {
+  opacity: 0.9;
+}
+.gallery-thumb.is-active {
+  opacity: 1;
+  border-color: var(--cyan);
+}
+.gallery-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (max-width: 759px) {
+  .gallery-thumbs {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
 /* Toast */

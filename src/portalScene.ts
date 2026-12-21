@@ -16,6 +16,8 @@ import {
   BEAM_VERT,
   COMBUSTOR_FRAG,
   COMBUSTOR_VERT,
+  EXHAUST_PLUME_FRAG,
+  EXHAUST_PLUME_VERT,
   HOLO_SHELL_FRAG,
   HOLO_SHELL_VERT,
   createProceduralTextureSet,
@@ -27,6 +29,8 @@ export type VisualLayerMode = 'holo' | 'hybrid' | 'thermal';
 // Pre-allocated scratch math helpers (zero per-frame heap allocations)
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
+const _invQ = new THREE.Quaternion();
+const _tmpQ = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _vec3 = new THREE.Vector3();
 const _scale = new THREE.Vector3();
@@ -35,9 +39,197 @@ const _size = new THREE.Vector3();
 const _center = new THREE.Vector3();
 
 /**
- * Generates a realistic curved, tapered, twisted turbofan airfoil blade geometry
- * oriented radially along +Y so instancing around the X axis creates real sweeping fans.
- * Root pitch ~55° twists smoothly to ~22° at blade tip.
+ * Shared S-sweep centerline curve matching iconic wide-chord GEnx / GE90 composite fan blades.
+ * Returns { sweepZ, sweepX, chord, pitchRad } for normalized span t in [0..1].
+ */
+function sampleWideChordBlade(
+  t: number,
+  chordRoot: number,
+  chordTip: number,
+  twistDir: number,
+  sweepScale = 1.0,
+): { sweepZ: number; sweepX: number; chord: number; pitchRad: number } {
+  // Dramatic double-curved S-sweep in rotation plane (Z): forward root -> aft belly -> forward swept tip
+  const sweepZ =
+    (Math.sin(t * Math.PI * 1.95) * -0.0115 + Math.pow(t, 2.2) * 0.0085 - Math.sin(t * Math.PI) * 0.003) *
+    sweepScale;
+  // Subtle axial bow (X) matching real wide-chord bowed fan blades
+  const sweepX = (Math.sin(t * Math.PI * 1.35) * 0.0055 - t * 0.002) * sweepScale;
+  // Wide-chord belly peaking around 70% span before graceful tip taper
+  const chordEnv = 1.0 + Math.sin(t * Math.PI) * 0.42 - Math.pow(t, 3.0) * 0.14;
+  const chord = THREE.MathUtils.lerp(chordRoot, chordTip, t) * chordEnv;
+  // True aerodynamic twist: steep 56° pitch at root smoothly opening to 18° at tip
+  const pitchRad = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(56, 18, t)) * twistDir;
+  return { sweepZ, sweepX, chord, pitchRad };
+}
+
+/**
+ * Generates a high-detail 3D lofted wide-chord S-swept composite turbofan blade
+ * with genuine cambered airfoil cross-section, rounded leading edge, and crisp trailing edge.
+ * Oriented radially along +Y so instancing around the X axis builds a real GE90/GEnx fan.
+ */
+function createWideChordSweptBlade(
+  innerR: number,
+  outerR: number,
+  chordRoot: number,
+  chordTip: number,
+  twistDir: number,
+  sweepScale = 1.0,
+  maxThick = 0.0026,
+): THREE.BufferGeometry {
+  const radSegs = 16;
+  const profileSegs = 12; // closed airfoil loop
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let ir = 0; ir <= radSegs; ir++) {
+    const t = ir / radSegs;
+    const r = THREE.MathUtils.lerp(innerR, outerR, t);
+    const { sweepZ, sweepX, chord, pitchRad } = sampleWideChordBlade(
+      t,
+      chordRoot,
+      chordTip,
+      twistDir,
+      sweepScale,
+    );
+    const c = Math.cos(pitchRad);
+    const s = Math.sin(pitchRad);
+    // Blade tapers thinner toward supersonic tip
+    const thick = maxThick * THREE.MathUtils.lerp(1.25, 0.42, t);
+    // Camber deepest at root/mid-span
+    const camber = chord * THREE.MathUtils.lerp(0.11, 0.045, t);
+
+    for (let ip = 0; ip <= profileSegs; ip++) {
+      // Trace smoothly from trailing edge (1) -> upper suction surface -> leading edge (0) -> lower pressure surface -> trailing edge (1)
+      const angle = (ip / profileSegs) * Math.PI * 2;
+      const u = 0.5 - 0.5 * Math.cos(angle); // 0 at leading edge, 1 at trailing edge
+      const upper = Math.sin(angle) >= 0 ? 1 : -1;
+      // NACA-inspired thickness distribution
+      const yt =
+        thick *
+        (1.45 * Math.sqrt(Math.max(0.0001, u)) - 0.62 * u - 0.83 * u * u) *
+        upper;
+      const yc = Math.sin(u * Math.PI) * camber;
+
+      const localChord = (u - 0.46) * chord;
+      const localNormal = yc + yt;
+
+      const x = localChord * s + localNormal * c + sweepX;
+      const z = localChord * c - localNormal * s + sweepZ;
+      positions.push(x, r, z);
+      uvs.push(u, t);
+    }
+  }
+
+  const stride = profileSegs + 1;
+  for (let ir = 0; ir < radSegs; ir++) {
+    for (let ip = 0; ip < profileSegs; ip++) {
+      const a = ir * stride + ip;
+      const b = (ir + 1) * stride + ip;
+      const c = (ir + 1) * stride + (ip + 1);
+      const d = ir * stride + (ip + 1);
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Generates the distinct curved machined titanium leading-edge erosion sheath
+ * mathematically locked to the front 17% of every wide-chord S-swept fan blade.
+ */
+function createLeadingEdgeSheath(
+  innerR: number,
+  outerR: number,
+  chordRoot: number,
+  chordTip: number,
+  twistDir: number,
+  sweepScale = 1.0,
+  maxThick = 0.0029,
+): THREE.BufferGeometry {
+  const radSegs = 16;
+  const arcSegs = 8; // wraps around nose u = 0.17 -> 0.0 -> 0.17
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let ir = 0; ir <= radSegs; ir++) {
+    const t = ir / radSegs;
+    const r = THREE.MathUtils.lerp(innerR, outerR, t);
+    const { sweepZ, sweepX, chord, pitchRad } = sampleWideChordBlade(
+      t,
+      chordRoot,
+      chordTip,
+      twistDir,
+      sweepScale,
+    );
+    const c = Math.cos(pitchRad);
+    const s = Math.sin(pitchRad);
+    const thick = maxThick * THREE.MathUtils.lerp(1.3, 0.52, t);
+    const camber = chord * THREE.MathUtils.lerp(0.11, 0.045, t);
+    const sheathSpan = THREE.MathUtils.lerp(0.17, 0.15, t);
+
+    for (let ip = 0; ip <= arcSegs; ip++) {
+      // Sweep cleanly from upper edge (+1) around leading edge nose (0) to lower edge (-1)
+      const f = (ip / arcSegs) * 2 - 1; // -1..1
+      const u = f * f * sheathSpan;
+      const upper = f >= 0 ? 1 : -1;
+      const yt =
+        thick *
+          (1.52 * Math.sqrt(Math.max(0.0002, u)) - 0.58 * u - 0.78 * u * u) *
+          upper +
+        (Math.abs(f) < 0.01 ? 0 : upper * 0.00048);
+      const yc = Math.sin(u * Math.PI) * camber;
+      const leadShift = -0.00068; // proud metallic sheath lip wrapping front edge with zero z-fight
+
+      const localChord = (u - 0.46) * chord + leadShift;
+      const localNormal = yc + yt;
+      const x = localChord * s + localNormal * c + sweepX;
+      const z = localChord * c - localNormal * s + sweepZ;
+      positions.push(x, r, z);
+      uvs.push(Math.abs(f), t);
+    }
+  }
+
+  const stride = arcSegs + 1;
+  for (let ir = 0; ir < radSegs; ir++) {
+    for (let ip = 0; ip < arcSegs; ip++) {
+      const a = ir * stride + ip;
+      const b = (ir + 1) * stride + ip;
+      const c = (ir + 1) * stride + (ip + 1);
+      const d = ir * stride + (ip + 1);
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Generates an interlocking machined root platform / dovetail base fairing per fan blade
+ * matching the contoured hub flowpath seen between the roots in the real engine photo.
+ */
+function createBladeRootPlatform(hubR: number): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(0.022, 0.0026, 0.0086);
+  geo.translate(0, hubR, 0);
+  return geo;
+}
+
+/**
+ * Generates a realistic cambered, tapered, twisted axial compressor / turbine / OGV airfoil blade
+ * oriented radially along +Y so instancing around the X axis creates dense aerospace blade disks.
  */
 function createTwistedAirfoilBlade(
   innerR: number,
@@ -46,19 +238,20 @@ function createTwistedAirfoilBlade(
   chordTip: number,
   twistDir: number,
   sweepX: number,
-  thickness = 0.0022,
+  thickness = 0.0018,
+  camberRatio = 0.14,
 ): THREE.BufferGeometry {
-  const segsR = 5;
+  const segsR = 6;
   const shape = new THREE.Shape();
   shape.moveTo(-0.5, 0);
-  shape.quadraticCurveTo(-0.12, thickness * 1.15, 0.5, 0);
-  shape.quadraticCurveTo(-0.12, -thickness * 0.45, -0.5, 0);
+  shape.quadraticCurveTo(-0.14, thickness * (1.25 + camberRatio * 3.5), 0.5, 0);
+  shape.quadraticCurveTo(-0.1, -thickness * (0.42 - camberRatio * 1.1), -0.5, 0);
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: outerR - innerR,
     steps: segsR,
     bevelEnabled: false,
-    curveSegments: 4,
+    curveSegments: 5,
   });
 
   const pos = geo.getAttribute('position') as THREE.BufferAttribute;
@@ -70,8 +263,8 @@ function createTwistedAirfoilBlade(
     const t = THREE.MathUtils.clamp(cz / span, 0, 1);
     const r = innerR + cz;
     const chord = THREE.MathUtils.lerp(chordRoot, chordTip, t);
-    // Authentic aerodynamic twist: 55° root -> 22° tip
-    const pitchRad = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(55, 22, t)) * twistDir;
+    // Authentic aerodynamic twist: 52° root -> 24° tip
+    const pitchRad = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(52, 24, t)) * twistDir;
     const c = Math.cos(pitchRad);
     const s = Math.sin(pitchRad);
 
@@ -114,6 +307,7 @@ export class PortalScene {
   private readonly pmremGenerator: THREE.PMREMGenerator;
   private readonly envRenderTarget: THREE.WebGLRenderTarget;
   private readonly keyLight: THREE.DirectionalLight;
+  private readonly intakeFillLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly combustorLight: THREE.PointLight;
@@ -122,6 +316,7 @@ export class PortalScene {
   private readonly holoShellMat: THREE.ShaderMaterial;
   private readonly holoCoreMat: THREE.ShaderMaterial;
   private readonly holoBladeMat: THREE.ShaderMaterial;
+  private readonly holoSheathMat: THREE.ShaderMaterial;
   private readonly holoWireMat: THREE.LineBasicMaterial;
   private readonly holoAccentWireMat: THREE.LineBasicMaterial;
   private readonly combustorMat: THREE.ShaderMaterial;
@@ -130,10 +325,19 @@ export class PortalScene {
   private readonly thermalCompMat: THREE.MeshBasicMaterial;
   private readonly thermalExhaustMat: THREE.MeshBasicMaterial;
   private readonly hybridMetalMat: THREE.MeshPhysicalMaterial;
+  private readonly hybridCarbonBladeMat: THREE.MeshPhysicalMaterial;
+  private readonly hybridTitaniumEdgeMat: THREE.MeshPhysicalMaterial;
+  private readonly hybridSpinnerMat: THREE.MeshPhysicalMaterial;
+  private readonly hybridSwirlMat: THREE.MeshStandardMaterial;
+  private readonly hybridRetainerMat: THREE.MeshStandardMaterial;
+  private readonly hybridSteelMat: THREE.MeshStandardMaterial;
+  private readonly fanBlurMat: THREE.MeshBasicMaterial;
   private readonly lightSpillMat: THREE.MeshBasicMaterial;
-  private readonly amberSpillMat: THREE.MeshBasicMaterial;
   private readonly moteMat: THREE.MeshBasicMaterial;
-  private readonly shockRingMat: THREE.MeshBasicMaterial;
+  private readonly exhaustPlumeMat: THREE.ShaderMaterial;
+  private readonly exhaustInnerPlumeMat: THREE.ShaderMaterial;
+  private readonly exhaustSmokeMat: THREE.MeshBasicMaterial;
+  private solidMaterialsOpaque = false;
 
   // Post-processing (selective bloom strictly for Desktop Studio mode — never breaks AR alpha!)
   private composer: EffectComposer | null = null;
@@ -150,13 +354,26 @@ export class PortalScene {
   private readonly outerShroudGroup = new THREE.Group();
   private readonly centralShaftGroup = new THREE.Group();
   private readonly solidHybridParts: THREE.Mesh[] = [];
+  private readonly solidCarbonParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly solidTitaniumParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly solidSpinnerParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly solidSwirlParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly solidRetainerParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly solidSteelParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly holoFadeInstanced: Array<THREE.Object3D> = [];
   private readonly subsystemGroups: Record<CardId, THREE.Group>;
 
-  // Spinning rotor meshes
-  private readonly fanStage1: THREE.InstancedMesh;
-  private readonly compRotors: THREE.InstancedMesh[] = [];
-  private readonly turbineStages: THREE.InstancedMesh[] = [];
-  private readonly shockRings: THREE.Mesh[] = [];
+  // Spinning rotor meshes (dual-spool coaxial!)
+  private readonly fanStage1: THREE.Group;
+  private readonly boosterRotors: THREE.Object3D[] = [];
+  private readonly compRotors: THREE.Object3D[] = [];
+  private readonly hpTurbineStages: THREE.Object3D[] = [];
+  private readonly lpTurbineStages: THREE.Object3D[] = [];
+  private readonly bearingCages: THREE.Object3D[] = [];
+  private exhaustSmokeMesh: THREE.InstancedMesh | null = null;
+  private readonly exhaustSmokeCount = 110;
+  private readonly exhaustSmokeSeeds = new Float32Array(110 * 4);
+  private fanBlurRing: THREE.Mesh | null = null;
   private anomalyCanMesh: THREE.Mesh | null = null;
 
   // Volumetric particles & aerodynamic streamlines
@@ -261,11 +478,11 @@ export class PortalScene {
 
     this.textures = createProceduralTextureSet(maxAniso);
 
-    // Studio key, rim & dynamic combustor bounce lights
-    this.hemiLight = new THREE.HemisphereLight(0x4ca8d8, 0x050911, 0.28);
+    // Studio key, cool front-left intake fill, rim & tightly scoped combustor core bounce lights
+    this.hemiLight = new THREE.HemisphereLight(0x52b8e8, 0x050911, 0.34);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xcceaff, 0.96);
+    this.keyLight = new THREE.DirectionalLight(0xd4eeff, 1.05);
     this.keyLight.position.set(0.28, 0.68, 0.42);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.width = 1024;
@@ -282,24 +499,35 @@ export class PortalScene {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x00d9ff, 0.85);
+    // Cool aerospace front-left fill light so the 22 wide-chord carbon fan blades & titanium sheaths pop razor-sharp
+    this.intakeFillLight = new THREE.DirectionalLight(0xd8efff, 1.15);
+    this.intakeFillLight.position.set(-0.48, 0.24, 0.65);
+    this.scene.add(this.intakeFillLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x00d9ff, 0.92);
     this.rimLight.position.set(-0.55, 0.34, -0.32);
     this.scene.add(this.rimLight);
 
-    this.combustorLight = new THREE.PointLight(0xff6b00, 0.22, 0.42, 2);
-    this.combustorLight.position.set(0.052, 0.155, 0.02);
-    this.scene.add(this.combustorLight);
+    // Tightly scoped internal combustor point light (parented inside combustorGroup later so it never leaks to fan!)
+    this.combustorLight = new THREE.PointLight(0xff7718, 0.14, 0.11, 2.8);
+    this.combustorLight.position.set(0.044, 0, 0);
 
-    // Core shaders: crisp non-clipping sapphire-cyan glass (ZERO white glare!)
+    // Core shaders: crisp non-clipping sapphire-cyan glass + real-time FLIR thermal physics colormap!
     this.holoShellMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
         uOpacity: { value: 0.48 },
-        uFresnelPow: { value: 2.5 },
+        uFresnelPow: { value: 2.35 },
         uGlitch: { value: 0 },
-        uColorEdge: { value: new THREE.Color(0x00d9f5) },
-        uColorCore: { value: new THREE.Color(0x022136) },
+        uThermalMode: { value: 0 },
+        uHeat: { value: this.thermalNorm },
+        uThrottle: { value: this.rpmNorm },
+        uTurbineOrigin: { value: new THREE.Vector3(0, 0.157, 0) },
+        uTurbineAxis: { value: new THREE.Vector3(1, 0, 0) },
+        uTurbineScale: { value: 1.0 },
+        uColorEdge: { value: new THREE.Color(0x00e5ff) },
+        uColorCore: { value: new THREE.Color(0x021b30) },
       },
       vertexShader: HOLO_SHELL_VERT,
       fragmentShader: HOLO_SHELL_FRAG,
@@ -314,10 +542,16 @@ export class PortalScene {
         uTime: { value: 0 },
         uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
         uOpacity: { value: 0.42 },
-        uFresnelPow: { value: 1.95 },
+        uFresnelPow: { value: 1.9 },
         uGlitch: { value: 0 },
+        uThermalMode: { value: 0 },
+        uHeat: { value: this.thermalNorm },
+        uThrottle: { value: this.rpmNorm },
+        uTurbineOrigin: { value: new THREE.Vector3(0, 0.157, 0) },
+        uTurbineAxis: { value: new THREE.Vector3(1, 0, 0) },
+        uTurbineScale: { value: 1.0 },
         uColorEdge: { value: new THREE.Color(0x3ad8f5) },
-        uColorCore: { value: new THREE.Color(0x053a54) },
+        uColorCore: { value: new THREE.Color(0x042f48) },
       },
       vertexShader: HOLO_SHELL_VERT,
       fragmentShader: HOLO_SHELL_FRAG,
@@ -331,11 +565,42 @@ export class PortalScene {
       uniforms: {
         uTime: { value: 0 },
         uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
-        uOpacity: { value: 0.44 },
-        uFresnelPow: { value: 1.8 },
+        uOpacity: { value: 0.36 },
+        uFresnelPow: { value: 1.85 },
         uGlitch: { value: 0 },
-        uColorEdge: { value: new THREE.Color(0x63e4fa) },
-        uColorCore: { value: new THREE.Color(0x094866) },
+        uThermalMode: { value: 0 },
+        uHeat: { value: this.thermalNorm },
+        uThrottle: { value: this.rpmNorm },
+        uTurbineOrigin: { value: new THREE.Vector3(0, 0.157, 0) },
+        uTurbineAxis: { value: new THREE.Vector3(1, 0, 0) },
+        uTurbineScale: { value: 1.0 },
+        uColorEdge: { value: new THREE.Color(0x28d4f5) },
+        uColorCore: { value: new THREE.Color(0x042438) },
+      },
+      vertexShader: HOLO_SHELL_VERT,
+      fragmentShader: HOLO_SHELL_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    // Dedicated bright luminous shader for the S-curve titanium leading-edge sheaths
+    this.holoSheathMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
+        uOpacity: { value: 0.62 },
+        uFresnelPow: { value: 1.45 },
+        uGlitch: { value: 0 },
+        uThermalMode: { value: 0 },
+        uHeat: { value: this.thermalNorm },
+        uThrottle: { value: this.rpmNorm },
+        uTurbineOrigin: { value: new THREE.Vector3(0, 0.157, 0) },
+        uTurbineAxis: { value: new THREE.Vector3(1, 0, 0) },
+        uTurbineScale: { value: 1.0 },
+        uColorEdge: { value: new THREE.Color(0xa6f7ff) },
+        uColorCore: { value: new THREE.Color(0x249ec4) },
       },
       vertexShader: HOLO_SHELL_VERT,
       fragmentShader: HOLO_SHELL_FRAG,
@@ -348,7 +613,7 @@ export class PortalScene {
     this.holoWireMat = new THREE.LineBasicMaterial({
       color: 0x0ec6e8,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.14,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -356,7 +621,7 @@ export class PortalScene {
     this.holoAccentWireMat = new THREE.LineBasicMaterial({
       color: 0x6ce8ff,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.32,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -365,14 +630,14 @@ export class PortalScene {
       uniforms: {
         uTime: { value: 0 },
         uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
-        uIntensity: { value: 0.85 },
+        uIntensity: { value: 0.92 },
         uHeat: { value: this.thermalNorm },
       },
       vertexShader: COMBUSTOR_VERT,
       fragmentShader: COMBUSTOR_FRAG,
       transparent: true,
       depthWrite: false,
-      blending: THREE.NormalBlending,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
 
@@ -416,24 +681,141 @@ export class PortalScene {
       metalness: 0.88,
       roughness: 0.28,
       clearcoat: 0.45,
+      transparent: false,
+      opacity: 1.0,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      envMapIntensity: 0.62,
+    });
+
+    // Photorealistic woven carbon-composite fan blade material catching silky satin studio reflections
+    this.hybridCarbonBladeMat = new THREE.MeshPhysicalMaterial({
+      color: 0x263445,
+      roughnessMap: this.textures.titaniumRoughness,
+      bumpMap: this.textures.titaniumBump,
+      bumpScale: 0.00055,
+      metalness: 0.36,
+      roughness: 0.34,
+      clearcoat: 0.62,
+      clearcoatRoughness: 0.22,
+      transparent: false,
+      opacity: 1.0,
+      depthWrite: true,
+      envMapIntensity: 1.02,
+    });
+
+    // Gleaming brushed titanium leading-edge erosion sheath wrapping every wide-chord S-blade
+    this.hybridTitaniumEdgeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd0dce8,
+      roughnessMap: this.textures.titaniumRoughness,
+      metalness: 0.95,
+      roughness: 0.19,
+      clearcoat: 0.4,
+      transparent: false,
+      opacity: 1.0,
+      depthWrite: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      envMapIntensity: 1.05,
+    });
+
+    // Glossy anodized obsidian spinner dome + crisp white safety swirl + aerospace inspection tabs
+    this.hybridSpinnerMat = new THREE.MeshPhysicalMaterial({
+      color: 0x101620,
+      roughnessMap: this.textures.titaniumRoughness,
+      bumpMap: this.textures.titaniumBump,
+      bumpScale: 0.0006,
+      metalness: 0.42,
+      roughness: 0.28,
+      clearcoat: 0.72,
       transparent: true,
       opacity: 0.0,
       depthWrite: true,
-      envMapIntensity: 0.52,
+      envMapIntensity: 0.75,
     });
 
-    this.shockRingMat = new THREE.MeshBasicMaterial({
-      color: 0xffaa33,
+    this.hybridSwirlMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.08,
+      roughness: 0.45,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.0,
+      depthWrite: true,
+    });
+
+    this.hybridRetainerMat = new THREE.MeshStandardMaterial({
+      color: 0xc98b98,
+      metalness: 0.55,
+      roughness: 0.36,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: true,
+    });
+
+    this.hybridSteelMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.96,
+      roughness: 0.16,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: true,
+      envMapIntensity: 0.95,
+    });
+
+    this.fanBlurMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.04,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    // Volumetric real jet exhaust plume shader materials (Mach shock diamonds + heat shear turbulence)
+    this.exhaustPlumeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
+        uThrottle: { value: this.rpmNorm },
+        uHeat: { value: this.thermalNorm },
+      },
+      vertexShader: EXHAUST_PLUME_VERT,
+      fragmentShader: EXHAUST_PLUME_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    this.exhaustInnerPlumeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
+        uThrottle: { value: this.rpmNorm },
+        uHeat: { value: Math.min(1, this.thermalNorm + 0.2) },
+      },
+      vertexShader: EXHAUST_PLUME_VERT,
+      fragmentShader: EXHAUST_PLUME_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    this.exhaustSmokeMat = new THREE.MeshBasicMaterial({
+      map: this.textures.smokePuff,
+      color: 0x9fb0c4,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
       side: THREE.DoubleSide,
     });
 
     this.track(undefined, this.holoShellMat);
     this.track(undefined, this.holoCoreMat);
     this.track(undefined, this.holoBladeMat);
+    this.track(undefined, this.holoSheathMat);
     this.track(undefined, this.holoWireMat);
     this.track(undefined, this.holoAccentWireMat);
     this.track(undefined, this.combustorMat);
@@ -442,7 +824,16 @@ export class PortalScene {
     this.track(undefined, this.thermalCompMat);
     this.track(undefined, this.thermalExhaustMat);
     this.track(undefined, this.hybridMetalMat);
-    this.track(undefined, this.shockRingMat);
+    this.track(undefined, this.hybridCarbonBladeMat);
+    this.track(undefined, this.hybridTitaniumEdgeMat);
+    this.track(undefined, this.hybridSpinnerMat);
+    this.track(undefined, this.hybridSwirlMat);
+    this.track(undefined, this.hybridRetainerMat);
+    this.track(undefined, this.hybridSteelMat);
+    this.track(undefined, this.fanBlurMat);
+    this.track(undefined, this.exhaustPlumeMat);
+    this.track(undefined, this.exhaustInnerPlumeMat);
+    this.track(undefined, this.exhaustSmokeMat);
 
     // Root placed on desk
     this.portalRoot = new THREE.Group();
@@ -456,14 +847,14 @@ export class PortalScene {
     this.reticleGroup.visible = false;
     this.scene.add(this.reticleGroup);
 
-    // Grounding layers: Shadow catcher + dark AO contact shadow + cyan spill + warm amber bounce spill
+    // Grounding layers strictly ordered below pedestal (renderOrder -1) so emitter well stays 100% pure cyan with zero z-fighting!
     const shadowGeo = new THREE.PlaneGeometry(1.1, 1.1);
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.ShadowMaterial({ opacity: 0.54 });
     const shadowCatcher = new THREE.Mesh(shadowGeo, shadowMat);
-    shadowCatcher.position.y = 0.0005;
+    shadowCatcher.position.y = 0.0004;
     shadowCatcher.receiveShadow = true;
-    shadowCatcher.renderOrder = 1;
+    shadowCatcher.renderOrder = -1;
     this.portalRoot.add(shadowCatcher);
     this.track(shadowGeo, shadowMat);
 
@@ -474,17 +865,14 @@ export class PortalScene {
       transparent: true,
       depthWrite: false,
       opacity: 0.96,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
     });
     const aoMesh = new THREE.Mesh(aoGeo, aoMat);
-    aoMesh.position.y = 0.0008;
-    aoMesh.renderOrder = 1;
+    aoMesh.position.y = 0.0007;
+    aoMesh.renderOrder = -1;
     this.portalRoot.add(aoMesh);
     this.track(aoGeo, aoMat);
 
-    const spillGeo = new THREE.PlaneGeometry(0.66, 0.66);
+    const spillGeo = new THREE.PlaneGeometry(0.68, 0.68);
     spillGeo.rotateX(-Math.PI / 2);
     this.lightSpillMat = new THREE.MeshBasicMaterial({
       map: this.textures.lightSpill,
@@ -492,35 +880,12 @@ export class PortalScene {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       opacity: 0.85,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
     });
     const spillMesh = new THREE.Mesh(spillGeo, this.lightSpillMat);
-    spillMesh.position.y = 0.0011;
-    spillMesh.renderOrder = 1;
+    spillMesh.position.y = 0.0010;
+    spillMesh.renderOrder = -1;
     this.portalRoot.add(spillMesh);
     this.track(spillGeo, this.lightSpillMat);
-
-    // Subtle warm amber bounce reflection directly beneath combustion_chamber
-    const amberGeo = new THREE.PlaneGeometry(0.28, 0.28);
-    amberGeo.rotateX(-Math.PI / 2);
-    this.amberSpillMat = new THREE.MeshBasicMaterial({
-      map: this.textures.lightSpill,
-      color: 0xff6b00,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      opacity: 0.24,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const amberSpill = new THREE.Mesh(amberGeo, this.amberSpillMat);
-    amberSpill.position.set(0.052, 0.0014, 0.0);
-    amberSpill.renderOrder = 1;
-    this.portalRoot.add(amberSpill);
-    this.track(amberGeo, this.amberSpillMat);
 
     // Occlusion cloak (renderOrder 0)
     const cloakGeo = new THREE.CylinderGeometry(0.118, 0.148, 0.36, 36, 1, true);
@@ -611,11 +976,12 @@ export class PortalScene {
     this.streamSeeds = streamSeeds;
     this.turbineAssembly.add(this.streamlinesGroup);
 
-    // Ultra-restrained selective bloom (Studio mode only; NEVER washes out turbine or blades!)
+    // Ultra-restrained selective bloom (Studio mode only; NEVER fogs metallic specular highlights!)
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.28, 0.88);
+      const initBloom = this.visualMode === 'hybrid' ? 0.065 : 0.15;
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), initBloom, 0.18, 0.95);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
     }
@@ -677,7 +1043,7 @@ export class PortalScene {
     group.add(cable);
     this.track(cableGeo, cableMat);
 
-    // Fine fading cyan perspective measurement grid
+    // Fine fading cyan perspective measurement grid strictly beneath pedestal rim (zero z-fight!)
     const gridGeo = new THREE.PlaneGeometry(1.22, 1.22);
     gridGeo.rotateX(-Math.PI / 2);
     const gridMat = new THREE.MeshBasicMaterial({
@@ -686,13 +1052,10 @@ export class PortalScene {
       depthWrite: false,
       opacity: 0.82,
       blending: THREE.AdditiveBlending,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
     });
     const grid = new THREE.Mesh(gridGeo, gridMat);
-    grid.position.y = 0.0022;
-    grid.renderOrder = 1;
+    grid.position.y = 0.0014;
+    grid.renderOrder = -1;
     group.add(grid);
     this.track(gridGeo, gridMat);
 
@@ -757,26 +1120,27 @@ export class PortalScene {
     const outerR = CONFIG.scale.emitterOuterDiameter * 0.54;
     const innerR = CONFIG.scale.emitterInnerDiameter * 0.54;
 
+    // Corrected outward-facing CCW winding: outer skirt UP -> flat chamfered top deck -> inner stepped emitter well DOWN
     const profile: THREE.Vector2[] = [
-      new THREE.Vector2(innerR, -0.015),
-      new THREE.Vector2(innerR, 0.002),
-      new THREE.Vector2(innerR + 0.008, 0.009),
-      new THREE.Vector2(outerR - 0.015, 0.009),
-      new THREE.Vector2(outerR - 0.006, 0.0052),
-      new THREE.Vector2(outerR, 0.0005),
-      new THREE.Vector2(outerR, -0.002),
+      new THREE.Vector2(outerR, 0.0),
+      new THREE.Vector2(outerR, 0.0028),
+      new THREE.Vector2(outerR - 0.006, 0.0086),
+      new THREE.Vector2(outerR - 0.013, 0.011),
+      new THREE.Vector2(innerR + 0.008, 0.011),
+      new THREE.Vector2(innerR + 0.002, 0.0068),
+      new THREE.Vector2(innerR, 0.003),
     ];
     const baseGeo = new THREE.LatheGeometry(profile, 72);
     baseGeo.computeVertexNormals();
     const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x141923,
+      color: 0x161d29,
       map: this.textures.titaniumAlbedo,
       roughnessMap: this.textures.titaniumRoughness,
       bumpMap: this.textures.titaniumBump,
       bumpScale: 0.0007,
-      metalness: 0.85,
-      roughness: 0.35,
-      envMapIntensity: 0.45,
+      metalness: 0.86,
+      roughness: 0.32,
+      envMapIntensity: 0.62,
     });
     const base = new THREE.Mesh(baseGeo, baseMat);
     base.name = 'pedestalMetal';
@@ -786,25 +1150,27 @@ export class PortalScene {
     this.portalRoot.add(base);
     this.track(baseGeo, baseMat);
 
-    const wellFloorGeo = new THREE.CircleGeometry(innerR + 0.004, 64);
+    // Recessed dark optical glass emitter lens floor (no receiveShadow so zero hard shadow seam!)
+    const wellFloorGeo = new THREE.CircleGeometry(innerR + 0.001, 64);
     wellFloorGeo.rotateX(-Math.PI / 2);
     const wellFloorMat = new THREE.MeshStandardMaterial({
-      color: 0x050911,
-      roughness: 0.86,
-      metalness: 0.22,
-      envMapIntensity: 0.08,
+      color: 0x040912,
+      roughness: 0.28,
+      metalness: 0.35,
+      envMapIntensity: 0.14,
     });
     const wellFloor = new THREE.Mesh(wellFloorGeo, wellFloorMat);
-    wellFloor.position.y = 0.0024;
+    wellFloor.position.y = 0.0031;
+    wellFloor.receiveShadow = false;
     wellFloor.renderOrder = 1;
     this.portalRoot.add(wellFloor);
     this.track(wellFloorGeo, wellFloorMat);
 
-    // 3 recessed concentric emissive #00e5ff rings
+    // 3 stepped concentric emissive #00e5ff rings cleanly seated inside the machined well & top chamfer
     for (const [rr, tube, y] of [
-      [innerR * 0.46, 0.0012, 0.0036],
-      [innerR * 0.78, 0.0012, 0.0042],
-      [outerR - 0.016, 0.0013, 0.0092],
+      [innerR * 0.46, 0.0012, 0.0046],
+      [innerR * 0.78, 0.0012, 0.0052],
+      [innerR + 0.009, 0.0013, 0.0112],
     ]) {
       const rGeo = new THREE.TorusGeometry(rr, tube, 8, 72);
       rGeo.rotateX(Math.PI / 2);
@@ -820,27 +1186,28 @@ export class PortalScene {
       this.track(rGeo, rMat);
     }
 
-    const apGeo = new THREE.CircleGeometry(innerR + 0.017, 64);
+    // Optical aperture shader strictly fitted INSIDE the recessed well (radius innerR - 0.001!)
+    const apGeo = new THREE.CircleGeometry(innerR - 0.001, 64);
     apGeo.rotateX(-Math.PI / 2);
     const apMesh = new THREE.Mesh(apGeo, this.apertureMat);
-    apMesh.position.y = 0.0038;
+    apMesh.position.y = 0.0042;
     apMesh.renderOrder = 1;
     this.portalRoot.add(apMesh);
     this.track(apGeo, this.apertureMat);
 
-    // 16 instanced hex fasteners along outer chamfered rim
-    const boltGeo = new THREE.CylinderGeometry(0.0032, 0.0038, 0.0024, 6);
+    // 16 instanced flush hex fasteners seated cleanly ON the solid top bezel deck (y = 0.011)
+    const boltGeo = new THREE.CylinderGeometry(0.0031, 0.0035, 0.0022, 6);
     const boltMat = new THREE.MeshStandardMaterial({
-      color: 0x0d1420,
-      metalness: 0.88,
-      roughness: 0.34,
-      envMapIntensity: 0.36,
+      color: 0x475569,
+      metalness: 0.92,
+      roughness: 0.24,
+      envMapIntensity: 0.65,
     });
     const bolts = new THREE.InstancedMesh(boltGeo, boltMat, 16);
     bolts.renderOrder = 1;
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      _vec3.set(Math.cos(a) * (outerR - 0.009), 0.008, Math.sin(a) * (outerR - 0.009));
+      _vec3.set(Math.cos(a) * (outerR - 0.022), 0.0112, Math.sin(a) * (outerR - 0.022));
       _euler.set(0, -a, 0);
       _quat.setFromEuler(_euler);
       _scale.set(1, 1, 1);
@@ -851,6 +1218,49 @@ export class PortalScene {
     bolts.computeBoundingSphere();
     this.portalRoot.add(bolts);
     this.track(boltGeo, boltMat);
+
+    // 36 instanced radial machined cooling fins gripping the outer beveled pedestal skirt
+    const finGeo = new THREE.BoxGeometry(0.009, 0.0052, 0.0022);
+    const finMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.88,
+      roughness: 0.3,
+      envMapIntensity: 0.55,
+    });
+    const fins = new THREE.InstancedMesh(finGeo, finMat, 36);
+    fins.renderOrder = 1;
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      _vec3.set(Math.cos(a) * (outerR - 0.0055), 0.0046, Math.sin(a) * (outerR - 0.0055));
+      _euler.set(0, -a, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_vec3, _quat, _scale);
+      fins.setMatrixAt(i, _mat4);
+    }
+    fins.instanceMatrix.needsUpdate = true;
+    fins.computeBoundingSphere();
+    this.portalRoot.add(fins);
+    this.track(finGeo, finMat);
+
+    // 4 front-perimeter micro cyan status LEDs seated flush on top bevel
+    const ledGeo = new THREE.SphereGeometry(0.0014, 8, 8);
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0x38f2ff });
+    const leds = new THREE.InstancedMesh(ledGeo, ledMat, 4);
+    leds.renderOrder = 2;
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI * 0.36 + i * 0.28;
+      _vec3.set(Math.cos(a) * (outerR - 0.015), 0.0113, Math.sin(a) * (outerR - 0.015));
+      _euler.set(0, 0, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 0.55, 1);
+      _mat4.compose(_vec3, _quat, _scale);
+      leds.setMatrixAt(i, _mat4);
+    }
+    leds.instanceMatrix.needsUpdate = true;
+    leds.computeBoundingSphere();
+    this.portalRoot.add(leds);
+    this.track(ledGeo, ledMat);
   }
 
   /** 280 delicate fine dust motes floating tightly inside the volumetric beam cone. */
@@ -926,17 +1336,22 @@ export class PortalScene {
     return { group, mesh, seeds };
   }
 
-  /** Builds the complete named cutaway high-bypass turbofan hierarchy & 4 Object3D anchors. */
+  /**
+   * Builds the complete named cutaway high-bypass dual-spool turbofan hierarchy & 4 Object3D anchors.
+   * Features 1,100+ individual twisted airfoil blades/vanes across Fan, OGVs, 3-stage LP Booster,
+   * 6-stage HP Compressor, 2-stage HP Turbine, 2-stage LP Turbine, plus wide-chord S-swept
+   * GEnx/GE90 fan blades with separate machined titanium leading-edge erosion sheaths.
+   */
   private buildNamedCutawayTurbine(): {
     assembly: THREE.Group;
-    fanStage1: THREE.InstancedMesh;
+    fanStage1: THREE.Group;
     anchors: Record<CardId, THREE.Object3D>;
   } {
     const assembly = new THREE.Group();
     assembly.name = 'turbine_root';
     assembly.position.set(0, 0.142, 0);
-    // Hero 3/4 view matching reference render: open spinning fan LEFT-front, combustor RIGHT-center!
-    assembly.rotation.set(0, 0.56, -0.02);
+    // Hero 3/4 view angled to reveal the full 22-blade wide-chord fan mouth, compressor, combustor & rear plume
+    assembly.rotation.set(0, 0.62, -0.02);
 
     this.outerShroudGroup.name = 'outer_shroud';
     this.intakeConeGroup.name = 'intake_cone';
@@ -945,6 +1360,9 @@ export class PortalScene {
     this.centralShaftGroup.name = 'central_shaft';
     this.combustorGroup.name = 'combustion_chamber';
     this.exhaustGroup.name = 'exhaust_nozzle';
+
+    // Parent combustor bounce light inside combustorGroup so it travels cleanly in Exploded View & never leaks forward
+    this.combustorGroup.add(this.combustorLight);
 
     assembly.add(
       this.outerShroudGroup,
@@ -956,21 +1374,39 @@ export class PortalScene {
       this.exhaustGroup,
     );
 
+    const populateRadial = (mesh: THREE.InstancedMesh, count: number, offsetAngle = 0) => {
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + offsetAngle;
+        _euler.set(a, 0, 0);
+        _quat.setFromEuler(_euler);
+        _vec3.set(0, 0, 0);
+        _scale.set(1, 1, 1);
+        _mat4.compose(_vec3, _quat, _scale);
+        mesh.setMatrixAt(i, _mat4);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    };
+
     const addPart = (
       parent: THREE.Group,
       geo: THREE.BufferGeometry,
       edgeAngle = 22,
-      tier: 'shell' | 'core' | 'blade' = 'shell',
+      tier: 'shell' | 'core' | 'blade' | 'sheath' = 'shell',
       brightWire = false,
+      solidList: Array<THREE.Mesh | THREE.InstancedMesh> = this.solidHybridParts,
+      solidMat: THREE.Material = this.hybridMetalMat,
     ) => {
       const mat =
-        tier === 'blade'
-          ? this.holoBladeMat
-          : tier === 'core'
-            ? this.holoCoreMat
-            : this.holoShellMat;
+        tier === 'sheath'
+          ? this.holoSheathMat
+          : tier === 'blade'
+            ? this.holoBladeMat
+            : tier === 'core'
+              ? this.holoCoreMat
+              : this.holoShellMat;
       const m = new THREE.Mesh(geo, mat);
-      m.renderOrder = tier === 'core' ? 2 : 3;
+      m.renderOrder = tier === 'core' ? 2 : tier === 'sheath' ? 4 : 3;
       parent.add(m);
       this.track(geo);
 
@@ -985,52 +1421,104 @@ export class PortalScene {
         this.track(edgesGeo);
       }
 
-      const solid = new THREE.Mesh(geo, this.hybridMetalMat);
+      const solid = new THREE.Mesh(geo, solidMat);
       solid.renderOrder = 2;
       solid.visible = false;
       solid.castShadow = true;
       solid.receiveShadow = true;
       parent.add(solid);
-      this.solidHybridParts.push(solid);
+      solidList.push(solid);
     };
 
-    // --- 1. OUTER_SHROUD (double-walled nacelle + beveled 115° front cutaway window) ---
+    const addInstancedBladeRow = (
+      parent: THREE.Object3D,
+      geo: THREE.BufferGeometry,
+      count: number,
+      xPos: number,
+      holoMat: THREE.ShaderMaterial,
+      solidMat: THREE.Material,
+      solidBucket: Array<THREE.Mesh | THREE.InstancedMesh>,
+      renderOrder = 3,
+      offsetAngle = 0,
+    ): THREE.Group => {
+      const row = new THREE.Group();
+      row.position.x = xPos;
+
+      const holo = new THREE.InstancedMesh(geo, holoMat, count);
+      holo.renderOrder = renderOrder;
+      populateRadial(holo, count, offsetAngle);
+      row.add(holo);
+      this.holoFadeInstanced.push(holo);
+
+      const metal = new THREE.InstancedMesh(geo, solidMat, count);
+      metal.renderOrder = 2;
+      metal.visible = false;
+      metal.castShadow = true;
+      metal.receiveShadow = true;
+      populateRadial(metal, count, offsetAngle);
+      row.add(metal);
+      solidBucket.push(metal);
+
+      parent.add(row);
+      this.track(geo);
+      return row;
+    };
+
+    // --- 1. OUTER_SHROUD (double-walled acoustic nacelle with generous radial clearance over EVERY blade stage!) ---
     const cowlPts: THREE.Vector2[] = [
-      new THREE.Vector2(0.068, -0.122),
-      new THREE.Vector2(0.077, -0.116),
-      new THREE.Vector2(0.083, -0.100),
-      new THREE.Vector2(0.084, -0.070),
-      new THREE.Vector2(0.077, -0.048),
-      new THREE.Vector2(0.060, -0.032),
-      new THREE.Vector2(0.053, -0.010),
-      new THREE.Vector2(0.056, 0.016),
-      new THREE.Vector2(0.064, 0.044),
-      new THREE.Vector2(0.063, 0.074),
-      new THREE.Vector2(0.050, 0.098),
-      new THREE.Vector2(0.036, 0.116),
-      new THREE.Vector2(0.028, 0.102),
-      new THREE.Vector2(0.044, 0.064),
-      new THREE.Vector2(0.047, 0.016),
-      new THREE.Vector2(0.051, -0.032),
-      new THREE.Vector2(0.068, -0.076),
-      new THREE.Vector2(0.068, -0.122),
+      new THREE.Vector2(0.0745, -0.124),
+      new THREE.Vector2(0.0805, -0.118),
+      new THREE.Vector2(0.0855, -0.102),
+      new THREE.Vector2(0.0865, -0.070),
+      new THREE.Vector2(0.0790, -0.048),
+      new THREE.Vector2(0.0650, -0.032),
+      new THREE.Vector2(0.0595, -0.010),
+      new THREE.Vector2(0.0615, 0.016),
+      new THREE.Vector2(0.0650, 0.044),
+      new THREE.Vector2(0.0620, 0.074),
+      new THREE.Vector2(0.0565, 0.096),
+      new THREE.Vector2(0.0440, 0.108),
+      new THREE.Vector2(0.0412, 0.100),
+      new THREE.Vector2(0.0505, 0.088),
+      new THREE.Vector2(0.0540, 0.064),
+      new THREE.Vector2(0.0565, 0.040),
+      new THREE.Vector2(0.0550, 0.016),
+      new THREE.Vector2(0.0535, -0.010),
+      new THREE.Vector2(0.0565, -0.034),
+      new THREE.Vector2(0.0645, -0.050),
+      new THREE.Vector2(0.0755, -0.072),
+      new THREE.Vector2(0.0755, -0.108),
+      new THREE.Vector2(0.0745, -0.124),
     ];
-    const intakeLipGeo = new THREE.LatheGeometry(cowlPts.slice(0, 4), 56);
+    // Sculpted thin front acoustic intake nose lip ring ONLY (x = -0.124..-0.112) so ALL 22 wide-chord fan blades stay fully visible!
+    const lipRingPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.0745, -0.124),
+      new THREE.Vector2(0.0805, -0.119),
+      new THREE.Vector2(0.0850, -0.112),
+      new THREE.Vector2(0.0760, -0.112),
+      new THREE.Vector2(0.0745, -0.124),
+    ];
+    const intakeLipGeo = new THREE.LatheGeometry(lipRingPts, 64);
     intakeLipGeo.rotateZ(-Math.PI / 2);
     intakeLipGeo.computeVertexNormals();
     addPart(this.outerShroudGroup, intakeLipGeo, 20, 'shell', true);
 
-    // 245° outer wall leaving an intentional 115° front-right cutaway opening
-    const cutCowlGeo = new THREE.LatheGeometry(cowlPts, 48, Math.PI * 0.44, Math.PI * 1.36);
+    // Camera-facing panoramic 151° cutaway (phi open -83°..+68° straight toward hero viewer at phi=-7°!)
+    const cutPhiStart = Math.PI * 0.38;
+    const cutPhiLen = Math.PI * 1.16;
+    const cutCowlGeo = new THREE.LatheGeometry(cowlPts, 60, cutPhiStart, cutPhiLen);
     cutCowlGeo.rotateZ(-Math.PI / 2);
     cutCowlGeo.computeVertexNormals();
     addPart(this.outerShroudGroup, cutCowlGeo, 18, 'shell', true);
 
+    // Acoustic rub-strip & front flange rings
     const lipGeos: THREE.BufferGeometry[] = [];
     for (const [lx, lr, lt] of [
-      [-0.120, 0.072, 0.0028],
-      [-0.111, 0.080, 0.0018],
-      [-0.082, 0.082, 0.0016],
+      [-0.122, 0.0725, 0.0029],
+      [-0.114, 0.080, 0.0018],
+      [-0.099, 0.0735, 0.0011], // fan blade-tip abradable rub-strip ring
+      [-0.088, 0.0735, 0.0011],
+      [-0.078, 0.0825, 0.0019],
     ]) {
       const r = new THREE.TorusGeometry(lr, lt, 10, 64);
       r.rotateY(Math.PI / 2);
@@ -1041,19 +1529,36 @@ export class PortalScene {
     lipGeos.forEach((g) => g.dispose());
     if (mergedLip) addPart(this.outerShroudGroup, mergedLip, 0, 'core', true);
 
-    // Stiffening ribs, bleed-air conduits & lower accessory gearbox
+    // 36 instanced axial intake flange bolts circling the front fan case (matches real hangar photo!)
+    const flangeBoltGeo = new THREE.CylinderGeometry(0.0014, 0.0014, 0.0032, 6);
+    flangeBoltGeo.rotateZ(Math.PI / 2);
+    flangeBoltGeo.translate(-0.1235, 0.0755, 0);
+    addInstancedBladeRow(
+      this.outerShroudGroup,
+      flangeBoltGeo,
+      36,
+      0,
+      this.holoSheathMat,
+      this.hybridSteelMat,
+      this.solidSteelParts,
+      3,
+    );
+
+    // Stiffening ribs, bleed-air manifolds, VIGV actuator pushrods, top pylon mount & accessory gearbox
     const structGeos: THREE.BufferGeometry[] = [];
     for (const [sx, sr] of [
-      [-0.074, 0.074],
-      [-0.048, 0.062],
-      [-0.024, 0.052],
-      [0.0, 0.050],
-      [0.024, 0.053],
+      [-0.072, 0.074],
+      [-0.052, 0.064],
+      [-0.036, 0.056],
+      [-0.020, 0.052],
+      [-0.004, 0.050],
+      [0.012, 0.051],
+      [0.028, 0.054],
       [0.052, 0.060],
       [0.078, 0.056],
       [0.098, 0.044],
     ]) {
-      const stRing = new THREE.TorusGeometry(sr, 0.0017, 8, 44);
+      const stRing = new THREE.TorusGeometry(sr, 0.0016, 8, 48);
       stRing.rotateY(Math.PI / 2);
       stRing.translate(sx, 0, 0);
       structGeos.push(stRing);
@@ -1062,14 +1567,44 @@ export class PortalScene {
       const sy = Math.sin(angle);
       const sz = Math.cos(angle);
       const rib = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.088, sy * 0.079, sz * 0.079),
-        new THREE.Vector3(-0.040, sy * 0.064, sz * 0.064),
-        new THREE.Vector3(0.015, sy * 0.055, sz * 0.055),
-        new THREE.Vector3(0.066, sy * 0.061, sz * 0.061),
-        new THREE.Vector3(0.104, sy * 0.042, sz * 0.042),
+        new THREE.Vector3(-0.088, sy * 0.081, sz * 0.081),
+        new THREE.Vector3(-0.040, sy * 0.066, sz * 0.066),
+        new THREE.Vector3(0.015, sy * 0.061, sz * 0.061),
+        new THREE.Vector3(0.066, sy * 0.062, sz * 0.062),
+        new THREE.Vector3(0.098, sy * 0.052, sz * 0.052),
       ]);
       structGeos.push(new THREE.TubeGeometry(rib, 20, 0.0014, 5, false));
     }
+    // Precision machined cutaway trim edge rails framing top & lower-front slice seams
+    for (const phiEdge of [cutPhiStart, cutPhiStart + cutPhiLen]) {
+      const ey = -Math.sin(phiEdge);
+      const ez = Math.cos(phiEdge);
+      const edgeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.112, ey * 0.080, ez * 0.080),
+        new THREE.Vector3(-0.070, ey * 0.081, ez * 0.081),
+        new THREE.Vector3(-0.032, ey * 0.061, ez * 0.061),
+        new THREE.Vector3(0.016, ey * 0.058, ez * 0.058),
+        new THREE.Vector3(0.064, ey * 0.059, ez * 0.059),
+        new THREE.Vector3(0.096, ey * 0.053, ez * 0.053),
+        new THREE.Vector3(0.106, ey * 0.043, ez * 0.043),
+      ]);
+      structGeos.push(new THREE.TubeGeometry(edgeCurve, 28, 0.0015, 6, false));
+    }
+    // Precision CNC-machined top pylon mount with chamfered flange deck & mounting ribs
+    const topMount = new THREE.BoxGeometry(0.044, 0.009, 0.024);
+    topMount.translate(-0.084, 0.0865, 0);
+    structGeos.push(topMount);
+    const topDeck = new THREE.BoxGeometry(0.052, 0.003, 0.030);
+    topDeck.translate(-0.084, 0.0825, 0);
+    structGeos.push(topDeck);
+
+    const vigvRail = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.062, 0.056, -0.028),
+      new THREE.Vector3(-0.028, 0.052, -0.026),
+      new THREE.Vector3(0.008, 0.050, -0.024),
+    ]);
+    structGeos.push(new THREE.TubeGeometry(vigvRail, 16, 0.0018, 6, false));
+
     const lowerPipe = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.058, -0.068, 0.024),
       new THREE.Vector3(-0.018, -0.082, 0.034),
@@ -1077,35 +1612,71 @@ export class PortalScene {
       new THREE.Vector3(0.084, -0.048, 0.016),
     ]);
     structGeos.push(new THREE.TubeGeometry(lowerPipe, 22, 0.0023, 6, false));
-    const gbox = new THREE.CylinderGeometry(0.016, 0.018, 0.044, 14);
-    gbox.rotateZ(Math.PI / 2);
-    gbox.translate(-0.032, -0.068, 0.026);
-    structGeos.push(gbox);
+    const auxPipe = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.068, -0.060, -0.034),
+      new THREE.Vector3(-0.014, -0.068, -0.042),
+      new THREE.Vector3(0.048, -0.062, -0.036),
+    ]);
+    structGeos.push(new THREE.TubeGeometry(auxPipe, 18, 0.0017, 6, false));
+
+    // Precision finned lower accessory gearbox (replaces plain cylinder)
+    const gbBody = new THREE.BoxGeometry(0.048, 0.018, 0.024);
+    gbBody.translate(-0.032, -0.071, 0.022);
+    structGeos.push(gbBody);
+    const gbCapF = new THREE.CylinderGeometry(0.009, 0.009, 0.006, 12);
+    gbCapF.rotateZ(Math.PI / 2);
+    gbCapF.translate(-0.058, -0.071, 0.022);
+    structGeos.push(gbCapF);
+    const gbCapR = new THREE.CylinderGeometry(0.008, 0.008, 0.006, 12);
+    gbCapR.rotateZ(Math.PI / 2);
+    gbCapR.translate(-0.006, -0.071, 0.022);
+    structGeos.push(gbCapR);
+    // 5 longitudinal machined cooling fins + 2 structural shroud mounting brackets
+    for (let f = -2; f <= 2; f++) {
+      const fin = new THREE.BoxGeometry(0.042, 0.0032, 0.0018);
+      fin.translate(-0.032, -0.0812, 0.022 + f * 0.0044);
+      structGeos.push(fin);
+    }
+    for (const bx of [-0.048, -0.016]) {
+      const brk = new THREE.BoxGeometry(0.005, 0.012, 0.016);
+      brk.translate(bx, -0.061, 0.019);
+      structGeos.push(brk);
+    }
+    // Side accessory pump cylinder bolted to gearbox
+    const pump = new THREE.CylinderGeometry(0.0065, 0.0065, 0.018, 12);
+    pump.rotateX(Math.PI / 2);
+    pump.translate(-0.040, -0.071, 0.038);
+    structGeos.push(pump);
 
     const mergedStruct = mergeGeometries(structGeos, false);
     structGeos.forEach((g) => g.dispose());
     if (mergedStruct) addPart(this.outerShroudGroup, mergedStruct, 24, 'shell', true);
 
-    // --- 2. CENTRAL_SHAFT (concentric dual-spool LP shaft + HP outer drum + bearing collars) ---
+    // --- 2. CENTRAL_SHAFT (concentric dual-spool LP shaft + ribbed HP drum + 2 roller bearing cages) ---
     const shaftGeos: THREE.BufferGeometry[] = [];
-    const lpShaft = new THREE.CylinderGeometry(0.0085, 0.0075, 0.24, 20);
+    const lpShaft = new THREE.CylinderGeometry(0.0082, 0.0072, 0.255, 22);
     lpShaft.rotateZ(Math.PI / 2);
-    lpShaft.translate(-0.004, 0, 0);
+    lpShaft.translate(-0.002, 0, 0);
     shaftGeos.push(lpShaft);
-    const hpDrum = new THREE.CylinderGeometry(0.0155, 0.0145, 0.115, 22);
+    const hpDrum = new THREE.CylinderGeometry(0.0158, 0.0146, 0.118, 26);
     hpDrum.rotateZ(Math.PI / 2);
     hpDrum.translate(0.015, 0, 0);
     shaftGeos.push(hpDrum);
+    // Labyrinth seal knife-edge collars & disk webs
     for (const [rx, rr] of [
-      [-0.082, 0.022],
-      [-0.056, 0.019],
-      [-0.026, 0.018],
-      [0.004, 0.017],
-      [0.032, 0.017],
-      [0.068, 0.017],
-      [0.095, 0.015],
+      [-0.088, 0.023],
+      [-0.070, 0.021],
+      [-0.054, 0.019],
+      [-0.038, 0.0185],
+      [-0.022, 0.018],
+      [-0.006, 0.0175],
+      [0.010, 0.0175],
+      [0.026, 0.0175],
+      [0.066, 0.017],
+      [0.092, 0.016],
+      [0.112, 0.0145],
     ]) {
-      const collar = new THREE.TorusGeometry(rr, 0.0022, 8, 28);
+      const collar = new THREE.TorusGeometry(rr, 0.0019, 8, 28);
       collar.rotateY(Math.PI / 2);
       collar.translate(rx, 0, 0);
       shaftGeos.push(collar);
@@ -1114,225 +1685,667 @@ export class PortalScene {
     shaftGeos.forEach((g) => g.dispose());
     if (mergedShaft) addPart(this.centralShaftGroup, mergedShaft, 0, 'core');
 
-    // --- 3. INTAKE_CONE (ogive spinner + spiral speed swirl + 8 flush fasteners) ---
+    // 2 Exposed rotating roller bearing cages with 16 instanced steel balls visible in cutaway!
+    const ballGeo = new THREE.SphereGeometry(0.0023, 8, 8);
+    ballGeo.translate(0, 0.0128, 0);
+    for (const bx of [-0.076, 0.068]) {
+      const cage = addInstancedBladeRow(
+        this.centralShaftGroup,
+        ballGeo.clone(),
+        16,
+        bx,
+        this.holoSheathMat,
+        this.hybridSteelMat,
+        this.solidSteelParts,
+        4,
+      );
+      this.bearingCages.push(cage);
+    }
+    ballGeo.dispose();
+
+    // --- 3. INTAKE_CONE (ogive spinner + double-width painted spiral swirl + 22 retainer clip tabs!) ---
     const spinnerPts: THREE.Vector2[] = [
-      new THREE.Vector2(0.001, -0.146),
-      new THREE.Vector2(0.011, -0.128),
-      new THREE.Vector2(0.021, -0.106),
-      new THREE.Vector2(0.027, -0.084),
-      new THREE.Vector2(0.026, -0.064),
+      new THREE.Vector2(0.0008, -0.148),
+      new THREE.Vector2(0.0085, -0.136),
+      new THREE.Vector2(0.0165, -0.120),
+      new THREE.Vector2(0.0225, -0.104),
+      new THREE.Vector2(0.0255, -0.096),
+      new THREE.Vector2(0.0265, -0.088),
+      new THREE.Vector2(0.0245, -0.078),
     ];
-    const spinnerGeo = new THREE.LatheGeometry(spinnerPts, 32);
+    const spinnerGeo = new THREE.LatheGeometry(spinnerPts, 40);
     spinnerGeo.rotateZ(-Math.PI / 2);
     spinnerGeo.computeVertexNormals();
-    addPart(this.intakeConeGroup, spinnerGeo, 16, 'blade', true);
+    addPart(
+      this.intakeConeGroup,
+      spinnerGeo,
+      18,
+      'blade',
+      true,
+      this.solidSpinnerParts,
+      this.hybridSpinnerMat,
+    );
 
+    // Bold painted spiral rotation-safety swirl (white in Hybrid mode, luminous cyan in Holo mode!)
     const spiralPts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 28; i++) {
-      const t = i / 28;
-      const x = THREE.MathUtils.lerp(-0.142, -0.072, t);
-      const r = 0.002 + Math.pow(t, 0.65) * 0.024;
-      const a = t * Math.PI * 3.2;
+    for (let i = 0; i <= 36; i++) {
+      const t = i / 36;
+      const x = THREE.MathUtils.lerp(-0.144, -0.100, t);
+      const r = 0.0018 + Math.pow(t, 0.62) * 0.0235;
+      const a = t * Math.PI * 3.1;
       spiralPts.push(new THREE.Vector3(x, Math.sin(a) * r, Math.cos(a) * r));
     }
     const spiralCurve = new THREE.CatmullRomCurve3(spiralPts);
-    const spiralGeo = new THREE.TubeGeometry(spiralCurve, 32, 0.0014, 5, false);
-    const spiralMesh = new THREE.Mesh(spiralGeo, this.holoBladeMat);
-    spiralMesh.renderOrder = 4;
-    this.intakeConeGroup.add(spiralMesh);
+    const spiralGeo = new THREE.TubeGeometry(spiralCurve, 36, 0.0021, 6, false);
+    const spiralHolo = new THREE.Mesh(spiralGeo, this.holoSheathMat);
+    spiralHolo.renderOrder = 4;
+    this.intakeConeGroup.add(spiralHolo);
+    this.holoFadeInstanced.push(spiralHolo);
+    const spiralSolid = new THREE.Mesh(spiralGeo, this.hybridSwirlMat);
+    spiralSolid.renderOrder = 3;
+    spiralSolid.visible = false;
+    this.intakeConeGroup.add(spiralSolid);
+    this.solidSwirlParts.push(spiralSolid);
     this.track(spiralGeo);
 
-    // --- 4. FAN_STAGE_1 (28 crisp slim swept twisted airfoil blades!) ---
-    const blade1Geo = createTwistedAirfoilBlade(0.022, 0.072, 0.011, 0.014, 1, 0.005, 0.0014);
-    const fanCount1 = 28;
-    const fanStage1 = new THREE.InstancedMesh(blade1Geo, this.holoBladeMat, fanCount1);
-    fanStage1.position.x = -0.096;
-    fanStage1.renderOrder = 3;
-    for (let i = 0; i < fanCount1; i++) {
-      const a = (i / fanCount1) * Math.PI * 2;
-      _euler.set(a, 0, 0);
-      _quat.setFromEuler(_euler);
-      _vec3.set(0, 0, 0);
-      _scale.set(1, 1, 1);
-      _mat4.compose(_vec3, _quat, _scale);
-      fanStage1.setMatrixAt(i, _mat4);
+    // 22 radial spinner base retainer clip tabs matching the inspection flange in the real photo!
+    const clipGeo = new THREE.BoxGeometry(0.0056, 0.0036, 0.0036);
+    clipGeo.translate(-0.098, 0.0252, 0);
+    addInstancedBladeRow(
+      this.intakeConeGroup,
+      clipGeo,
+      22,
+      0,
+      this.holoSheathMat,
+      this.hybridRetainerMat,
+      this.solidRetainerParts,
+      4,
+    );
+
+    // 8 recessed flush hex bolts around the spinner base flange collar
+    const spinnerBoltGeo = new THREE.CylinderGeometry(0.0014, 0.0014, 0.0024, 6);
+    spinnerBoltGeo.rotateZ(Math.PI / 2);
+    spinnerBoltGeo.translate(-0.1015, 0.0248, 0);
+    addInstancedBladeRow(
+      this.intakeConeGroup,
+      spinnerBoltGeo,
+      8,
+      0,
+      this.holoSheathMat,
+      this.hybridSteelMat,
+      this.solidSteelParts,
+      4,
+    );
+
+    // --- 4. FAN_STAGE_1 (22 WIDE-CHORD S-SWEPT GEnx/GE90 BLADES + 22 TITANIUM LEADING-EDGE SHEATHS!) ---
+    const fanCount = 22;
+    const fanGroup = new THREE.Group();
+    fanGroup.name = 'fan_rotor_disk';
+    fanGroup.position.x = -0.098;
+    this.fanStage1Group.add(fanGroup);
+
+    // Machined fan hub disk behind spinner collar + 22 blade-root retention pins
+    const hubGeo = new THREE.CylinderGeometry(0.025, 0.027, 0.022, 32);
+    hubGeo.rotateZ(Math.PI / 2);
+    addPart(fanGroup, hubGeo, 22, 'core', true);
+
+    const pinGeo = new THREE.CylinderGeometry(0.0011, 0.0011, 0.004, 6);
+    pinGeo.translate(0, 0.026, 0);
+    addInstancedBladeRow(
+      fanGroup,
+      pinGeo,
+      fanCount,
+      0.007,
+      this.holoSheathMat,
+      this.hybridSteelMat,
+      this.solidSteelParts,
+      4,
+    );
+
+    // 22 wide-chord S-swept composite blades
+    const wideBladeGeo = createWideChordSweptBlade(0.0245, 0.0722, 0.0155, 0.0215, 1, 1.0, 0.0024);
+    addInstancedBladeRow(
+      fanGroup,
+      wideBladeGeo,
+      fanCount,
+      0,
+      this.holoBladeMat,
+      this.hybridCarbonBladeMat,
+      this.solidCarbonParts,
+      3,
+    );
+
+    // 22 separate bright machined titanium leading-edge erosion sheaths wrapping every S-curve!
+    const sheathGeo = createLeadingEdgeSheath(0.0245, 0.0723, 0.0155, 0.0215, 1, 1.0, 0.00265);
+    addInstancedBladeRow(
+      fanGroup,
+      sheathGeo,
+      fanCount,
+      0,
+      this.holoSheathMat,
+      this.hybridTitaniumEdgeMat,
+      this.solidTitaniumParts,
+      4,
+    );
+
+    // 22 interlocking blade root dovetail platforms ringing the hub
+    const rootPlatGeo = createBladeRootPlatform(0.0242);
+    addInstancedBladeRow(
+      fanGroup,
+      rootPlatGeo,
+      fanCount,
+      0,
+      this.holoCoreMat,
+      this.hybridMetalMat,
+      this.solidHybridParts,
+      3,
+      Math.PI / fanCount,
+    );
+
+    // Subtle high-RPM optical tip motion-blur ring hugging inside containment case
+    const blurGeo = new THREE.RingGeometry(0.064, 0.0725, 48);
+    blurGeo.rotateY(Math.PI / 2);
+    this.fanBlurRing = new THREE.Mesh(blurGeo, this.fanBlurMat);
+    this.fanBlurRing.renderOrder = 2;
+    fanGroup.add(this.fanBlurRing);
+    this.track(blurGeo);
+
+    // --- 4B. CORE FLOW SPLITTER, 40 BYPASS OGVs & 3-STAGE LP BOOSTER (zero hollow void behind fan!) ---
+    // Orientation fixed: bottom radius (0.0445) faces front (-X) matching splitterLipGeo at x=-0.0845!
+    const splitterGeo = new THREE.CylinderGeometry(0.0485, 0.0445, 0.024, 48, 1, true);
+    splitterGeo.rotateZ(-Math.PI / 2);
+    splitterGeo.translate(-0.073, 0, 0);
+    addPart(this.fanStage1Group, splitterGeo, 18, 'core', true);
+
+    const splitterLipGeo = new THREE.TorusGeometry(0.0445, 0.0014, 8, 48);
+    splitterLipGeo.rotateY(Math.PI / 2);
+    splitterLipGeo.translate(-0.0845, 0, 0);
+    addPart(this.fanStage1Group, splitterLipGeo, 0, 'sheath', true);
+
+    // 40 Wide Cambered Bypass Outlet Guide Vanes (OGVs) clearly visible right through the fan blades!
+    const ogvGeo = createTwistedAirfoilBlade(0.045, 0.073, 0.0115, 0.011, -1, -0.003, 0.0014, 0.16);
+    addInstancedBladeRow(
+      this.fanStage1Group,
+      ogvGeo,
+      40,
+      -0.071,
+      this.holoShellMat,
+      this.hybridMetalMat,
+      this.solidHybridParts,
+      2,
+    );
+
+    // 3-Stage LP Booster Compressor spinning inside splitter lip on LP spool (32 -> 36 -> 42 blades)
+    const boosterCounts = [32, 36, 42];
+    for (let b = 0; b < 3; b++) {
+      const bx = -0.079 + b * 0.0078;
+      const bOut = 0.0432 - b * 0.0022;
+      const brGeo = createTwistedAirfoilBlade(0.021, bOut, 0.0068, 0.0058, 1, 0, 0.0011, 0.16);
+      const bRow = addInstancedBladeRow(
+        this.compressorGroup,
+        brGeo,
+        boosterCounts[b],
+        bx,
+        this.holoCoreMat,
+        this.hybridTitaniumEdgeMat,
+        this.solidTitaniumParts,
+        3,
+      );
+      this.boosterRotors.push(bRow);
+
+      const bsGeo = createTwistedAirfoilBlade(0.0215, bOut + 0.001, 0.0052, 0.0046, -1, 0, 0.0009, 0.14);
+      addInstancedBladeRow(
+        this.compressorGroup,
+        bsGeo,
+        boosterCounts[b] - 4,
+        bx + 0.0039,
+        this.holoShellMat,
+        this.hybridMetalMat,
+        this.solidHybridParts,
+        2,
+      );
     }
-    fanStage1.instanceMatrix.needsUpdate = true;
-    fanStage1.computeBoundingSphere();
-    this.fanStage1Group.add(fanStage1);
-    this.track(blade1Geo);
 
-    // --- 5. COMPRESSOR_STAGES (5 narrowing rotor disks alternating opposite-pitch stators!) ---
-    const stageCounts = [28, 32, 36, 40, 44];
-    for (let s = 0; s < 5; s++) {
-      const outerR = 0.056 - s * 0.0042;
-      const sx = -0.062 + s * 0.017;
+    // --- 5. COMPRESSOR_STAGES (6 ultra-dense HP rotor stages + drum spacers + 6 opposite-pitch stators!) ---
+    const stageCounts = [36, 42, 48, 54, 60, 68];
+    const drumGeos: THREE.BufferGeometry[] = [];
+    for (let s = 0; s < 6; s++) {
+      const outerR = 0.049 - s * 0.0031;
+      const sx = -0.052 + s * 0.0118;
 
-      // Spinning rotor disk
-      const rBladeGeo = createTwistedAirfoilBlade(0.017, outerR, 0.0085, 0.0072, 1, 0, 0.0014);
-      const rotor = new THREE.InstancedMesh(rBladeGeo, this.holoCoreMat, stageCounts[s]);
-      rotor.position.x = sx;
-      rotor.renderOrder = 3;
-      for (let i = 0; i < stageCounts[s]; i++) {
-        const a = (i / stageCounts[s]) * Math.PI * 2;
-        _euler.set(a, 0, 0);
-        _quat.setFromEuler(_euler);
-        _vec3.set(0, 0, 0);
-        _scale.set(1, 1, 1);
-        _mat4.compose(_vec3, _quat, _scale);
-        rotor.setMatrixAt(i, _mat4);
-      }
-      rotor.instanceMatrix.needsUpdate = true;
-      rotor.computeBoundingSphere();
-      this.compressorGroup.add(rotor);
-      this.compRotors.push(rotor);
-      this.track(rBladeGeo);
+      // Stepped inter-stage rotor drum spacer (zero gap between blade roots and shaft)
+      const drumR = 0.0172 + s * 0.0005;
+      const spacer = new THREE.CylinderGeometry(drumR, drumR + 0.0004, 0.0108, 28);
+      spacer.rotateZ(Math.PI / 2);
+      spacer.translate(sx + 0.003, 0, 0);
+      drumGeos.push(spacer);
+
+      // Spinning HP rotor disk (36 -> 68 blades!)
+      const rBladeGeo = createTwistedAirfoilBlade(
+        drumR - 0.0006,
+        outerR,
+        0.0068 - s * 0.0004,
+        0.0056 - s * 0.0003,
+        1,
+        0,
+        0.0011,
+        0.16,
+      );
+      const rotorRow = addInstancedBladeRow(
+        this.compressorGroup,
+        rBladeGeo,
+        stageCounts[s],
+        sx,
+        this.holoCoreMat,
+        this.hybridTitaniumEdgeMat,
+        this.solidTitaniumParts,
+        3,
+      );
+      this.compRotors.push(rotorRow);
 
       // Opposite-pitch stationary stator ring between rotor stages
-      const sBladeGeo = createTwistedAirfoilBlade(0.018, outerR + 0.002, 0.006, 0.0055, -1, 0, 0.0011);
-      const stator = new THREE.InstancedMesh(sBladeGeo, this.holoShellMat, Math.max(20, stageCounts[s] - 6));
-      stator.position.x = sx + 0.0082;
-      stator.renderOrder = 2;
-      for (let i = 0; i < Math.max(20, stageCounts[s] - 6); i++) {
-        const a = (i / Math.max(20, stageCounts[s] - 6)) * Math.PI * 2;
-        _euler.set(a, 0, 0);
-        _quat.setFromEuler(_euler);
-        _vec3.set(0, 0, 0);
-        _scale.set(1, 1, 1);
-        _mat4.compose(_vec3, _quat, _scale);
-        stator.setMatrixAt(i, _mat4);
-      }
-      stator.instanceMatrix.needsUpdate = true;
-      stator.computeBoundingSphere();
-      this.compressorGroup.add(stator);
-      this.track(sBladeGeo);
+      const sBladeGeo = createTwistedAirfoilBlade(
+        drumR + 0.0004,
+        outerR + 0.0018,
+        0.0052 - s * 0.0003,
+        0.0046 - s * 0.0002,
+        -1,
+        0,
+        0.0009,
+        0.15,
+      );
+      addInstancedBladeRow(
+        this.compressorGroup,
+        sBladeGeo,
+        stageCounts[s] - 6,
+        sx + 0.0058,
+        this.holoShellMat,
+        this.hybridMetalMat,
+        this.solidHybridParts,
+        2,
+      );
+
+      // Thin outer stator casing shroud ring
+      const shRing = new THREE.TorusGeometry(outerR + 0.0022, 0.0009, 6, 40);
+      shRing.rotateY(Math.PI / 2);
+      shRing.translate(sx + 0.0058, 0, 0);
+      drumGeos.push(shRing);
+    }
+    const mergedDrums = mergeGeometries(drumGeos, false);
+    drumGeos.forEach((g) => g.dispose());
+    if (mergedDrums) addPart(this.compressorGroup, mergedDrums, 22, 'core');
+
+    // --- 6. COMBUSTION_CHAMBER (Double-walled perforated SiC annular liner + 12 metallic swirl-cup injectors + 2 igniters + volumetric flames!) ---
+    // 6A. Machined double-walled annular outer/inner liner barrels (matches camera-facing cutaway!)
+    const linerOuterProfile: THREE.Vector2[] = [
+      new THREE.Vector2(0.0445, 0.018),
+      new THREE.Vector2(0.0488, 0.026),
+      new THREE.Vector2(0.0498, 0.044),
+      new THREE.Vector2(0.0455, 0.056),
+      new THREE.Vector2(0.0398, 0.0635),
+    ];
+    const outerLinerGeo = new THREE.LatheGeometry(linerOuterProfile, 48, cutPhiStart, cutPhiLen);
+    outerLinerGeo.rotateZ(-Math.PI / 2);
+    outerLinerGeo.computeVertexNormals();
+    addPart(this.combustorGroup, outerLinerGeo, 20, 'core', true);
+
+    const linerInnerProfile: THREE.Vector2[] = [
+      new THREE.Vector2(0.0245, 0.018),
+      new THREE.Vector2(0.0218, 0.030),
+      new THREE.Vector2(0.0212, 0.046),
+      new THREE.Vector2(0.0205, 0.0635),
+    ];
+    const innerLinerGeo = new THREE.LatheGeometry(linerInnerProfile, 48);
+    innerLinerGeo.rotateZ(-Math.PI / 2);
+    innerLinerGeo.computeVertexNormals();
+    addPart(this.combustorGroup, innerLinerGeo, 20, 'core', true);
+
+    // 2 rows of 24 dilution air cooling port rings punched along the rear combustor liner wall
+    const portGeo = new THREE.TorusGeometry(0.0021, 0.00055, 6, 12);
+    portGeo.translate(0, 0.0495, 0);
+    for (const [px, prScale] of [
+      [0.034, 1.0],
+      [0.048, 0.94],
+    ]) {
+      const pCopy = portGeo.clone();
+      pCopy.scale(1, prScale, 1);
+      addInstancedBladeRow(
+        this.combustorGroup,
+        pCopy,
+        24,
+        px,
+        this.holoSheathMat,
+        this.hybridSteelMat,
+        this.solidSteelParts,
+        3,
+        px === 0.048 ? Math.PI / 24 : 0,
+      );
+    }
+    portGeo.dispose();
+
+    // 6B. Sculpted metallic fuel manifold ring + 12 radial injector stems + 12 hex union nuts + 12 flared swirl-cup diffuser cones + 2 ceramic igniters
+    const nozzleGeos: THREE.BufferGeometry[] = [];
+    const manifoldGeo = new THREE.TorusGeometry(0.052, 0.0017, 8, 52);
+    manifoldGeo.rotateY(Math.PI / 2);
+    manifoldGeo.translate(0.0215, 0, 0);
+    nozzleGeos.push(manifoldGeo);
+
+    const domeFlange = new THREE.TorusGeometry(0.0355, 0.0022, 8, 48);
+    domeFlange.rotateY(Math.PI / 2);
+    domeFlange.translate(0.0225, 0, 0);
+    nozzleGeos.push(domeFlange);
+
+    // 2 twin-spark ceramic igniter plugs piercing the outer liner wall at the primary ignition zone
+    for (const ia of [2.5, 4.1]) {
+      const ign = new THREE.CylinderGeometry(0.0019, 0.0022, 0.014, 8);
+      ign.translate(0, 0.0515, 0);
+      ign.rotateX(ia);
+      ign.translate(0.033, 0, 0);
+      nozzleGeos.push(ign);
     }
 
-    // --- 6. COMBUSTION_CHAMBER (crisp open fiery amber-orange toroidal arches matching reference!) ---
+    // Double-layered feathered volumetric swirl-flame plumes (ZERO cartoon torus rings!)
     const flameGeos: THREE.BufferGeometry[] = [];
-    const mainCombRing = new THREE.TorusGeometry(0.032, 0.0065, 14, 44);
-    mainCombRing.rotateY(Math.PI / 2);
-    mainCombRing.translate(0.046, 0, 0);
-    flameGeos.push(mainCombRing);
+    for (let i = 0; i < 12; i++) {
+      // Right-handed rotateX(a) maps (0, r, 0) -> (0, cos(a)*r, sin(a)*r)
+      const a = (i / 12) * Math.PI * 2;
+      // Radial fuel injector stem connecting outer manifold (r=0.052) cleanly into swirl-cup dome (r=0.0345)
+      const stem = new THREE.CylinderGeometry(0.0013, 0.0016, 0.018, 6);
+      stem.translate(0, 0.043, 0);
+      stem.rotateX(a);
+      stem.translate(0.0215, 0, 0);
+      nozzleGeos.push(stem);
 
-    const innerBurner = new THREE.TorusGeometry(0.023, 0.0042, 12, 32);
-    innerBurner.rotateY(Math.PI / 2);
-    innerBurner.translate(0.062, 0, 0);
-    flameGeos.push(innerBurner);
+      // Machined hex union nut at outer manifold junction
+      const nut = new THREE.CylinderGeometry(0.0024, 0.0024, 0.0025, 6);
+      nut.translate(0, 0.0512, 0);
+      nut.rotateX(a);
+      nut.translate(0.0215, 0, 0);
+      nozzleGeos.push(nut);
 
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const arch = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0.022, Math.sin(a) * 0.027, Math.cos(a) * 0.027),
-        new THREE.Vector3(0.043, Math.sin(a) * 0.049, Math.cos(a) * 0.049),
-        new THREE.Vector3(0.064, Math.sin(a) * 0.031, Math.cos(a) * 0.031),
-      ]);
-      const archGeo = new THREE.TubeGeometry(arch, 16, 0.0036, 6, false);
+      // Sculpted flared swirl-cup diffuser cone pointing aft (+X) into the combustion liner
+      const cup = new THREE.CylinderGeometry(0.0046, 0.0022, 0.0085, 10, 1, false);
+      cup.rotateZ(-Math.PI / 2);
+      cup.translate(0.0265, 0.0345, 0);
+      cup.rotateX(a);
+      nozzleGeos.push(cup);
+
+      // Outer turbulent volumetric flame envelope firing cleanly from swirl cup into HP Turbine NGVs
+      const outerJet = new THREE.ConeGeometry(0.0082, 0.036, 14, 1, true);
+      outerJet.rotateZ(Math.PI / 2); // tip at -X (swirl cup), flare aft (+X)
+      outerJet.translate(0.046, 0.0345, 0);
+      outerJet.rotateX(a);
+
+      // Tight incandescent inner stoichiometric jet core nested cleanly inside
+      const innerJet = new THREE.ConeGeometry(0.0042, 0.026, 10, 1, true);
+      innerJet.rotateZ(Math.PI / 2);
+      innerJet.translate(0.041, 0.0345, 0);
+      innerJet.rotateX(a);
+
       if (i === 1) {
-        this.anomalyCanMesh = new THREE.Mesh(archGeo, this.anomalyCanMat);
+        this.anomalyCanMesh = new THREE.Mesh(outerJet, this.anomalyCanMat);
         this.anomalyCanMesh.renderOrder = 3;
         this.combustorGroup.add(this.anomalyCanMesh);
-        this.track(archGeo);
+        this.track(outerJet);
+        innerJet.dispose();
       } else {
-        flameGeos.push(archGeo);
+        flameGeos.push(outerJet, innerJet);
       }
     }
+
+    const mergedNozzles = mergeGeometries(nozzleGeos, false);
+    nozzleGeos.forEach((g) => g.dispose());
+    if (mergedNozzles) addPart(this.combustorGroup, mergedNozzles, 24, 'core', true, this.solidSteelParts, this.hybridSteelMat);
+
     const mergedFlame = mergeGeometries(flameGeos, false);
     flameGeos.forEach((g) => g.dispose());
     if (mergedFlame) {
       const flameMesh = new THREE.Mesh(mergedFlame, this.combustorMat);
-      flameMesh.renderOrder = 2;
+      flameMesh.renderOrder = 3;
       this.combustorGroup.add(flameMesh);
       this.track(mergedFlame);
     }
 
-    // Thin fuel-injector manifold halo around burner ring
-    const manifoldGeo = new THREE.TorusGeometry(0.052, 0.0016, 8, 48);
-    manifoldGeo.rotateY(Math.PI / 2);
-    manifoldGeo.translate(0.028, 0, 0);
-    addPart(this.combustorGroup, manifoldGeo, 0, 'core', true);
-
-    // --- 7. EXHAUST_NOZZLE (2 turbine stages + convergent chevron nozzle + tailcone, NO fake floating orange rings!) ---
+    // --- 7. EXHAUST_NOZZLE (2 HP + 2 LP shrouded turbine stages + 3 NGVs + 16-petal chevron nozzle!) ---
+    const hpCounts = [38, 44];
     for (let s = 0; s < 2; s++) {
-      const bGeo = createTwistedAirfoilBlade(0.015, 0.041 + s * 0.003, 0.008, 0.0075, -1, 0, 0.0012);
-      const st = new THREE.InstancedMesh(bGeo, this.holoCoreMat, 24);
-      st.position.x = 0.072 + s * 0.014;
-      st.renderOrder = 3;
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2;
-        _euler.set(a, 0, 0);
-        _quat.setFromEuler(_euler);
-        _vec3.set(0, 0, 0);
-        _scale.set(1, 1, 1);
-        _mat4.compose(_vec3, _quat, _scale);
-        st.setMatrixAt(i, _mat4);
-      }
-      st.instanceMatrix.needsUpdate = true;
-      st.computeBoundingSphere();
-      this.exhaustGroup.add(st);
-      this.turbineStages.push(st);
-      this.track(bGeo);
+      const hx = 0.068 + s * 0.0105;
+      const ngvGeo = createTwistedAirfoilBlade(0.0155, 0.038 + s * 0.002, 0.0055, 0.005, 1, 0, 0.001, 0.18);
+      addInstancedBladeRow(
+        this.exhaustGroup,
+        ngvGeo,
+        36 + s * 4,
+        hx - 0.0045,
+        this.holoShellMat,
+        this.hybridMetalMat,
+        this.solidHybridParts,
+        2,
+      );
+      const hpGeo = createTwistedAirfoilBlade(0.015, 0.039 + s * 0.0025, 0.0064, 0.0058, -1, 0, 0.0011, 0.18);
+      const hpRow = addInstancedBladeRow(
+        this.exhaustGroup,
+        hpGeo,
+        hpCounts[s],
+        hx,
+        this.holoCoreMat,
+        this.hybridTitaniumEdgeMat,
+        this.solidTitaniumParts,
+        3,
+      );
+      this.hpTurbineStages.push(hpRow);
     }
 
-    const exhGeos: THREE.BufferGeometry[] = [];
-    const nozzleShell = new THREE.CylinderGeometry(0.039, 0.025, 0.038, 24, 1, true);
-    nozzleShell.rotateZ(-Math.PI / 2);
-    nozzleShell.translate(0.114, 0, 0);
-    exhGeos.push(nozzleShell);
+    const lpCounts = [48, 54];
+    for (let s = 0; s < 2; s++) {
+      const lx = 0.090 + s * 0.0115;
+      const lpNgvGeo = createTwistedAirfoilBlade(0.016, 0.0365 + s * 0.0008, 0.0058, 0.0054, -1, 0, 0.001, 0.15);
+      addInstancedBladeRow(
+        this.exhaustGroup,
+        lpNgvGeo,
+        44,
+        lx - 0.005,
+        this.holoShellMat,
+        this.hybridMetalMat,
+        this.solidHybridParts,
+        2,
+      );
+      const lpGeo = createTwistedAirfoilBlade(0.0155, 0.0368 + s * 0.0006, 0.0065, 0.006, 1, 0, 0.0011, 0.16);
+      const lpRow = addInstancedBladeRow(
+        this.exhaustGroup,
+        lpGeo,
+        lpCounts[s],
+        lx,
+        this.holoBladeMat,
+        this.hybridMetalMat,
+        this.solidHybridParts,
+        3,
+      );
+      this.lpTurbineStages.push(lpRow);
+    }
 
-    const spikeGeo = new THREE.ConeGeometry(0.022, 0.07, 24);
+    // --- 7B. PRECISION DOUBLE-WALLED CONVERGENT EXHAUST NOZZLE, 12 RADIAL AIRFOIL STRUTS, 16 SCALLOPED CHEVRONS & RIBBED TAILCONE ---
+    const exhGeos: THREE.BufferGeometry[] = [];
+    // Closed double-walled LatheGeometry convergent nozzle — reversed CCW profile so outer wall faces OUTWARD & inner wall faces INWARD!
+    const nozzleProfile: THREE.Vector2[] = [
+      new THREE.Vector2(0.0395, 0.095),
+      new THREE.Vector2(0.0415, 0.095),
+      new THREE.Vector2(0.0405, 0.101),
+      new THREE.Vector2(0.0335, 0.118),
+      new THREE.Vector2(0.0272, 0.134),
+      new THREE.Vector2(0.0252, 0.134),
+      new THREE.Vector2(0.0315, 0.118),
+      new THREE.Vector2(0.0385, 0.101),
+      new THREE.Vector2(0.0395, 0.095),
+    ];
+    const nozzleLathe = new THREE.LatheGeometry(nozzleProfile, 56);
+    nozzleLathe.rotateZ(-Math.PI / 2);
+    nozzleLathe.computeVertexNormals();
+    exhGeos.push(nozzleLathe);
+
+    // Machined rear exhaust mounting flange collar + inner mixer ring
+    const rearFlange = new THREE.TorusGeometry(0.0408, 0.0022, 8, 56);
+    rearFlange.rotateY(Math.PI / 2);
+    rearFlange.translate(0.096, 0, 0);
+    exhGeos.push(rearFlange);
+
+    const mixerRing = new THREE.TorusGeometry(0.0264, 0.0014, 8, 48);
+    mixerRing.rotateY(Math.PI / 2);
+    mixerRing.translate(0.134, 0, 0);
+    exhGeos.push(mixerRing);
+
+    // Ribbed supersonic inner tailcone (closed smooth lathe with zero center seam bleed)
+    const tailconeProfile: THREE.Vector2[] = [
+      new THREE.Vector2(0.0175, 0.094),
+      new THREE.Vector2(0.0218, 0.104),
+      new THREE.Vector2(0.0212, 0.114),
+      new THREE.Vector2(0.0182, 0.128),
+      new THREE.Vector2(0.0132, 0.146),
+      new THREE.Vector2(0.0072, 0.162),
+      new THREE.Vector2(0.0005, 0.175),
+    ];
+    const spikeGeo = new THREE.LatheGeometry(tailconeProfile, 40);
     spikeGeo.rotateZ(-Math.PI / 2);
-    spikeGeo.translate(0.136, 0, 0);
+    spikeGeo.computeVertexNormals();
     exhGeos.push(spikeGeo);
 
+    // 3 chamfered stiffening rings ringing the supersonic tailcone
+    for (const [rx, rr] of [
+      [0.112, 0.0216],
+      [0.128, 0.0184],
+      [0.146, 0.0134],
+    ]) {
+      const tr = new THREE.TorusGeometry(rr, 0.0008, 6, 36);
+      tr.rotateY(Math.PI / 2);
+      tr.translate(rx, 0, 0);
+      exhGeos.push(tr);
+    }
+
+    // 12 precision radial exhaust frame struts radiating STRAIGHT outward from hub (r=0.017) to nozzle frame (r=0.036)
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      const petal = new THREE.ConeGeometry(0.0055, 0.016, 3);
-      petal.rotateZ(-Math.PI / 2);
-      petal.translate(0.133, Math.sin(a) * 0.026, Math.cos(a) * 0.026);
-      exhGeos.push(petal);
+      const strut = new THREE.BoxGeometry(0.012, 0.0195, 0.0018);
+      strut.translate(0, 0.0268, 0);
+      strut.rotateX(a);
+      strut.translate(0.108, 0, 0);
+      exhGeos.push(strut);
     }
+
     const mergedExh = mergeGeometries(exhGeos, false);
     exhGeos.forEach((g) => g.dispose());
-    if (mergedExh) addPart(this.exhaustGroup, mergedExh, 20, 'core', true);
+    if (mergedExh) addPart(this.exhaustGroup, mergedExh, 22, 'core', true);
 
-    // Subtle hidden-by-default shock rings only appear under Peak Thrust/Max Load (> 15,800 RPM)
-    for (let i = 0; i < 3; i++) {
-      const srGeo = new THREE.TorusGeometry(0.015 - i * 0.003, 0.0008, 8, 24);
-      srGeo.rotateY(Math.PI / 2);
-      const srMesh = new THREE.Mesh(srGeo, this.shockRingMat);
-      srMesh.position.x = 0.168 + i * 0.026;
-      srMesh.visible = false;
-      srMesh.renderOrder = 3;
-      this.exhaustGroup.add(srMesh);
-      this.shockRings.push(srMesh);
-      this.track(srGeo);
+    // 16 sculpted overlapping beveled chevron nozzle petals (InstancedMesh avoids mixing non-indexed ExtrudeGeometry into mergeGeometries)
+    const petalShape = new THREE.Shape();
+    petalShape.moveTo(-0.0052, 0);
+    petalShape.lineTo(0.0052, 0);
+    petalShape.lineTo(0.0008, 0.0158);
+    petalShape.lineTo(-0.0008, 0.0158);
+    petalShape.closePath();
+    const petalGeo = new THREE.ExtrudeGeometry(petalShape, {
+      depth: 0.0012,
+      bevelEnabled: true,
+      bevelThickness: 0.0003,
+      bevelSize: 0.00025,
+      bevelSegments: 1,
+    });
+    petalGeo.translate(0, 0, -0.0006);
+    // width -> Z (tangential), length -> +X (aft), thickness -> Y (radial), inward convergent slope (-0.19 rad)
+    petalGeo.rotateY(Math.PI / 2);
+    petalGeo.rotateZ(-Math.PI / 2 - 0.19);
+    petalGeo.translate(0.1325, 0.0265, 0);
+    addInstancedBladeRow(
+      this.exhaustGroup,
+      petalGeo,
+      16,
+      0,
+      this.holoSheathMat,
+      this.hybridTitaniumEdgeMat,
+      this.solidTitaniumParts,
+      3,
+    );
+
+    // 24 instanced rear exhaust flange bolts circling x=0.096
+    const rearBoltGeo = new THREE.CylinderGeometry(0.0011, 0.0011, 0.0028, 6);
+    rearBoltGeo.rotateZ(Math.PI / 2);
+    rearBoltGeo.translate(0.096, 0.0414, 0);
+    addInstancedBladeRow(
+      this.exhaustGroup,
+      rearBoltGeo,
+      24,
+      0,
+      this.holoSheathMat,
+      this.hybridSteelMat,
+      this.solidSteelParts,
+      3,
+    );
+
+    // --- 7C. REAL VOLUMETRIC EXHAUST HEAT PLUME, MACH SHOCK DIAMONDS & 110 BILLOWING SMOKE PUFFS ---
+    // Outer feathered jet heat plume anchored flush inside the 16 scalloped chevrons (x = 0.133 -> 0.36)
+    const outerPlumeGeo = new THREE.CylinderGeometry(0.0245, 0.0085, 0.225, 36, 20, true);
+    // Flip UV.y so 0 is at nozzle lip (front -X) and 1 is at aft tip (+X)
+    outerPlumeGeo.rotateZ(Math.PI / 2);
+    outerPlumeGeo.translate(0.245, 0, 0);
+    const outerPlume = new THREE.Mesh(outerPlumeGeo, this.exhaustPlumeMat);
+    outerPlume.name = 'exhaust_heat_plume';
+    outerPlume.renderOrder = 3;
+    this.exhaustGroup.add(outerPlume);
+    this.track(outerPlumeGeo);
+
+    // Tight bright incandescent core Mach shock-diamond cone hugging the tailcone apex
+    const innerPlumeGeo = new THREE.CylinderGeometry(0.0155, 0.0032, 0.145, 28, 16, true);
+    innerPlumeGeo.rotateZ(Math.PI / 2);
+    innerPlumeGeo.translate(0.205, 0, 0);
+    const innerPlume = new THREE.Mesh(innerPlumeGeo, this.exhaustInnerPlumeMat);
+    innerPlume.name = 'exhaust_mach_core';
+    innerPlume.renderOrder = 3;
+    this.exhaustGroup.add(innerPlume);
+    this.track(innerPlumeGeo);
+
+    // 110 instanced soft billowing exhaust smoke & heat-haze puffs streaming aft
+    const smokeGeo = new THREE.PlaneGeometry(0.036, 0.036);
+    const smokeMesh = new THREE.InstancedMesh(smokeGeo, this.exhaustSmokeMat, this.exhaustSmokeCount);
+    smokeMesh.name = 'exhaust_smoke_plume';
+    smokeMesh.renderOrder = 2;
+    smokeMesh.frustumCulled = false;
+    let ss = 7771;
+    const srnd = () => {
+      ss = (ss * 16807) % 2147483647;
+      return (ss - 1) / 2147483646;
+    };
+    for (let i = 0; i < this.exhaustSmokeCount; i++) {
+      this.exhaustSmokeSeeds[i * 4] = srnd(); // phase 0..1
+      this.exhaustSmokeSeeds[i * 4 + 1] = srnd() * Math.PI * 2; // swirl angle
+      this.exhaustSmokeSeeds[i * 4 + 2] = 0.004 + srnd() * 0.018; // initial radial offset
+      this.exhaustSmokeSeeds[i * 4 + 3] = 0.55 + srnd() * 0.95; // puff scale multiplier
     }
+    this.exhaustGroup.add(smokeMesh);
+    this.exhaustSmokeMesh = smokeMesh;
+    this.track(smokeGeo);
 
-    // --- 8. EXACT NAMED THREE.Object3D ANCHOR NODES (attached to moving sub-assemblies!) ---
+    // --- 8. EXACT NAMED THREE.Object3D ANCHOR NODES (attached directly to visible cutaway subsystems!) ---
     const anchorRotor = new THREE.Object3D();
     anchorRotor.name = 'anchor_rotor';
-    anchorRotor.position.set(-0.095, 0.052, 0.052);
+    anchorRotor.position.set(-0.098, 0.044, 0.054);
     this.fanStage1Group.add(anchorRotor);
 
     const anchorThermo = new THREE.Object3D();
     anchorThermo.name = 'anchor_thermo';
-    anchorThermo.position.set(-0.068, -0.044, 0.05);
+    anchorThermo.position.set(-0.052, -0.044, 0.048);
     this.compressorGroup.add(anchorThermo);
 
     const anchorCombustor = new THREE.Object3D();
     anchorCombustor.name = 'anchor_combustor';
-    anchorCombustor.position.set(0.044, 0.036, 0.034);
+    anchorCombustor.position.set(0.042, 0.016, 0.040);
     this.combustorGroup.add(anchorCombustor);
 
     const anchorDiag = new THREE.Object3D();
     anchorDiag.name = 'anchor_diag';
-    anchorDiag.position.set(0.105, -0.024, 0.028);
+    anchorDiag.position.set(0.106, -0.022, 0.040);
     this.exhaustGroup.add(anchorDiag);
 
     return {
       assembly,
-      fanStage1,
+      fanStage1: fanGroup,
       anchors: {
         velocity: anchorRotor,
         efficiency: anchorThermo,
@@ -1403,7 +2416,8 @@ export class PortalScene {
   public setBeamIntensity(val: number): void {
     this.beamIntensity = THREE.MathUtils.clamp(val, 0, 1.5);
     if (this.bloomPass) {
-      this.bloomPass.strength = 0.18 * this.beamIntensity;
+      const hybridScale = THREE.MathUtils.lerp(0.15, 0.065, this.currentHybridBlend);
+      this.bloomPass.strength = hybridScale * this.beamIntensity;
     }
   }
 
@@ -1427,7 +2441,7 @@ export class PortalScene {
       this.targetHybridBlend = 0;
     } else if (layer === 'hybrid') {
       this.visualMode = 'hybrid';
-      this.targetHybridBlend = 0.92;
+      this.targetHybridBlend = 1.0;
     } else {
       this.visualMode = 'holo';
       this.targetHybridBlend = 0;
@@ -1569,39 +2583,100 @@ export class PortalScene {
     const heatBoost = 0.76 + this.thermalNorm * 0.5;
     const isThermal = this.visualLayer === 'thermal';
 
-    // Thermal imaging shifts shell tint from cool blue -> hot amber-red
+    // Drive real-time axial FLIR / CFD thermal colormap & LiDAR hologram sweep uniforms
+    const thermalFlag = isThermal ? 1.0 : 0.0;
+    const heatVal = this.thermalAnomaly ? 1.0 : this.thermalNorm;
+    for (const mat of [this.holoShellMat, this.holoCoreMat, this.holoBladeMat, this.holoSheathMat]) {
+      mat.uniforms.uThermalMode.value = thermalFlag;
+      mat.uniforms.uHeat.value = heatVal;
+      mat.uniforms.uThrottle.value = this.rpmNorm;
+    }
+
     if (isThermal) {
-      this.holoShellMat.uniforms.uColorEdge.value.setHex(0x38bdf8);
-      this.holoCoreMat.uniforms.uColorEdge.value.setHex(0x00ffaa);
-      this.holoBladeMat.uniforms.uColorEdge.value.setHex(0x0077ff);
+      this.holoWireMat.color.setHex(0xff9b38);
+      this.holoAccentWireMat.color.setHex(0xffe082);
     } else {
-      this.holoShellMat.uniforms.uColorEdge.value.setHex(0x00d9f5);
-      this.holoCoreMat.uniforms.uColorEdge.value.setHex(0x3ad8f5);
-      this.holoBladeMat.uniforms.uColorEdge.value.setHex(0x63e4fa);
+      this.holoWireMat.color.setHex(0x0ec6e8);
+      this.holoAccentWireMat.color.setHex(0x6ce8ff);
     }
 
     this.holoShellMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.48, 0.18, hybridAmount) * dim;
+      THREE.MathUtils.lerp(isThermal ? 0.56 : 0.44, 0.14, hybridAmount) * dim;
     this.holoShellMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoCoreMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.42, 0.22, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(isThermal ? 0.54 : 0.38, 0.16, hybridAmount) * dim * rpmGlow;
     this.holoCoreMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoBladeMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.44, 0.24, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(isThermal ? 0.50 : 0.36, 0.14, hybridAmount) * dim * rpmGlow;
     this.holoBladeMat.uniforms.uGlitch.value = this.glitchPulse;
-    this.holoWireMat.opacity = THREE.MathUtils.lerp(0.16, 0.08, hybridAmount) * dim;
-    this.holoAccentWireMat.opacity = THREE.MathUtils.lerp(0.34, 0.18, hybridAmount) * dim;
+    this.holoSheathMat.uniforms.uOpacity.value =
+      THREE.MathUtils.lerp(isThermal ? 0.68 : 0.64, 0.2, hybridAmount) * dim * rpmGlow;
+    this.holoSheathMat.uniforms.uGlitch.value = this.glitchPulse;
+    this.holoWireMat.opacity = THREE.MathUtils.lerp(isThermal ? 0.12 : 0.16, 0.06, hybridAmount) * dim;
+    this.holoAccentWireMat.opacity = THREE.MathUtils.lerp(isThermal ? 0.26 : 0.34, 0.14, hybridAmount) * dim;
     this.combustorMat.uniforms.uIntensity.value =
-      THREE.MathUtils.lerp(isThermal ? 1.05 : 0.85, 0.72, hybridAmount) * dim * heatBoost;
+      THREE.MathUtils.lerp(isThermal ? 1.15 : 0.96, 0.88, hybridAmount) * dim * heatBoost;
     this.combustorMat.uniforms.uHeat.value = this.thermalAnomaly ? 1.0 : this.thermalNorm;
-    this.combustorLight.intensity = (0.12 + this.thermalNorm * 0.28) * dim;
-    this.amberSpillMat.opacity = (0.12 + this.thermalNorm * 0.22) * dim * this.beamIntensity;
-
-    const showSolid = hybridAmount > 0.04;
-    this.hybridMetalMat.opacity = hybridAmount * 0.88 * dim;
-    for (const s of this.solidHybridParts) {
-      s.visible = showSolid;
+    this.combustorLight.intensity = (0.10 + this.thermalNorm * 0.18) * dim;
+    this.exhaustPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
+    this.exhaustPlumeMat.uniforms.uHeat.value = this.thermalNorm;
+    this.exhaustInnerPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
+    this.exhaustInnerPlumeMat.uniforms.uHeat.value = Math.min(1, this.thermalNorm + 0.18);
+    this.exhaustSmokeMat.opacity = (0.04 + this.rpmNorm * 0.11 + this.thermalNorm * 0.05) * dim;
+    if (this.bloomPass) {
+      this.bloomPass.strength =
+        THREE.MathUtils.lerp(0.15, 0.065, hybridAmount) * this.beamIntensity * dim;
     }
+
+    // Fade hologram blades smoothly out in full Hybrid Metal mode so carbon + titanium shine cleanly
+    const showSolid = hybridAmount > 0.04;
+    const hideHolo = hybridAmount > 0.9;
+    for (const h of this.holoFadeInstanced) h.visible = !hideHolo;
+
+    // Switch solid PBR materials to TRUE opaque hardware depth-buffering in full Metal mode (kills ALL blade-flicker & transparency sorting glitches!)
+    const useOpaque = hybridAmount >= 0.96 && dim >= 0.98;
+    if (useOpaque !== this.solidMaterialsOpaque) {
+      this.solidMaterialsOpaque = useOpaque;
+      const solidMats = [
+        this.hybridMetalMat,
+        this.hybridCarbonBladeMat,
+        this.hybridTitaniumEdgeMat,
+        this.hybridSpinnerMat,
+        this.hybridSwirlMat,
+        this.hybridRetainerMat,
+        this.hybridSteelMat,
+      ];
+      for (const sm of solidMats) {
+        sm.transparent = !useOpaque;
+        sm.needsUpdate = true;
+      }
+    }
+
+    if (useOpaque) {
+      this.hybridMetalMat.opacity = 1.0;
+      this.hybridCarbonBladeMat.opacity = 1.0;
+      this.hybridTitaniumEdgeMat.opacity = 1.0;
+      this.hybridSpinnerMat.opacity = 1.0;
+      this.hybridSwirlMat.opacity = 1.0;
+      this.hybridRetainerMat.opacity = 1.0;
+      this.hybridSteelMat.opacity = 1.0;
+    } else {
+      this.hybridMetalMat.opacity = hybridAmount * 0.9 * dim;
+      this.hybridCarbonBladeMat.opacity = hybridAmount * 0.98 * dim;
+      this.hybridTitaniumEdgeMat.opacity = hybridAmount * 0.98 * dim;
+      this.hybridSpinnerMat.opacity = hybridAmount * 0.98 * dim;
+      this.hybridSwirlMat.opacity = hybridAmount * 0.96 * dim;
+      this.hybridRetainerMat.opacity = hybridAmount * 0.94 * dim;
+      this.hybridSteelMat.opacity = hybridAmount * 0.98 * dim;
+    }
+
+    for (const s of this.solidHybridParts) s.visible = showSolid;
+    for (const s of this.solidCarbonParts) s.visible = showSolid;
+    for (const s of this.solidTitaniumParts) s.visible = showSolid;
+    for (const s of this.solidSpinnerParts) s.visible = showSolid;
+    for (const s of this.solidSwirlParts) s.visible = showSolid;
+    for (const s of this.solidRetainerParts) s.visible = showSolid;
+    for (const s of this.solidSteelParts) s.visible = showSolid;
   }
 
   public update(dt: number, paused = false): void {
@@ -1698,44 +2773,86 @@ export class PortalScene {
     this.portalRoot.scale.setScalar(this.userScale);
     this.heroPivot.rotation.y = this.userYaw;
 
-    // Dual-spool rotation + damped micro-vibration + thermal anomaly flash + shock pulses
+    // Physically coupled dual-spool coaxial rotation (N1 LP spool vs N2 faster HP spool + 0.5x bearing cages!)
     if (!paused && !this.prefersReducedMotion) {
       const speed = 0.25 + this.rpmNorm * 1.95;
-      const tremor = (this.thermalAnomaly ? 0.0022 : 0.0005 + this.rpmNorm * 0.0008);
+      const lpOmega = safeDt * 3.4 * speed;
+      const hpOmega = lpOmega * -1.48; // HP spool spins counter-rotating & faster!
+      const tremor = this.thermalAnomaly ? 0.0022 : 0.0005 + this.rpmNorm * 0.0008;
       this.turbineAssembly.position.y =
         0.142 +
         Math.sin(this.elapsedClock * 1.4) * 0.0028 +
         Math.sin(this.elapsedClock * 34.0) * tremor;
 
-      this.intakeConeGroup.rotation.x += safeDt * 3.8 * speed;
-      this.fanStage1.rotation.x += safeDt * 3.8 * speed;
-      // HP compressor spool spins slightly faster on coaxial shaft
-      this.compRotors.forEach((st, i) => {
-        st.rotation.x += safeDt * 5.8 * speed * (i % 2 === 0 ? 1 : -1);
+      // LP Spool: spinner cone + 22 wide-chord fan blades + 3-stage LP booster + 2-stage LP turbine
+      this.intakeConeGroup.rotation.x += lpOmega;
+      this.fanStage1.rotation.x += lpOmega;
+      this.boosterRotors.forEach((st) => {
+        st.rotation.x += lpOmega;
       });
-      this.turbineStages.forEach((st, i) => {
-        st.rotation.x += safeDt * 6.8 * speed * (i % 2 === 0 ? -1 : 1);
+      this.lpTurbineStages.forEach((st) => {
+        st.rotation.x += lpOmega;
       });
 
-      // Shock-diamond exhaust pressure rings appear only near Max Thrust (> 15,800 RPM)
-      const showShock = this.rpmNorm > 0.9;
-      this.shockRings.forEach((sr, i) => {
-        sr.visible = showShock;
-        if (showShock) {
-          const pulse = (this.elapsedClock * (1.8 + this.rpmNorm * 2.5) + i * 0.33) % 1;
-          sr.position.x = 0.165 + pulse * 0.088;
-          sr.scale.setScalar(1.0 - pulse * 0.45 + this.rpmNorm * 0.18);
-        }
+      // HP Spool: 6-stage HP compressor + 2-stage HP turbine spinning faster & counter-rotating
+      this.compRotors.forEach((st) => {
+        st.rotation.x += hpOmega;
       });
-      this.shockRingMat.opacity = showShock
-        ? (0.08 + (this.rpmNorm - 0.9) * 2.6) * this.trackingDimFactor
-        : 0;
+      this.hpTurbineStages.forEach((st) => {
+        st.rotation.x += hpOmega;
+      });
+
+      // Bearing cages orbit at ~0.46x shaft angular velocity (true epicyclic ball kinematics!)
+      this.bearingCages.forEach((cage, i) => {
+        cage.rotation.x += (i === 0 ? lpOmega : hpOmega) * 0.46;
+      });
+
+      // Subtle optical blade-tip motion-blur ring scales smoothly with RPM
+      if (this.fanBlurRing) {
+        this.fanBlurMat.opacity =
+          (0.015 + this.rpmNorm * 0.065) *
+          (1 - this.currentHybridBlend * 0.72) *
+          this.trackingDimFactor;
+      }
 
       if (this.anomalyCanMesh) {
         this.anomalyCanMat.opacity = this.thermalAnomaly
           ? 0.42 + 0.48 * Math.abs(Math.sin(this.elapsedClock * 12.0))
           : 0;
       }
+
+      // Billowing soft exhaust smoke & heat-haze puffs streaming aft behind chevrons
+      if (this.exhaustSmokeMesh) {
+        this.exhaustGroup.getWorldQuaternion(_tmpQ);
+        _invQ.copy(_tmpQ).invert().multiply(this.camera.quaternion);
+        const smokeSpeed = 0.42 + this.rpmNorm * 0.88;
+        for (let i = 0; i < this.exhaustSmokeCount; i++) {
+          const ph = (this.elapsedClock * smokeSpeed + this.exhaustSmokeSeeds[i * 4]) % 1;
+          const a = this.exhaustSmokeSeeds[i * 4 + 1] + ph * 1.4;
+          const baseR = this.exhaustSmokeSeeds[i * 4 + 2];
+          const scSeed = this.exhaustSmokeSeeds[i * 4 + 3];
+          const x = THREE.MathUtils.lerp(0.148, 0.44, ph);
+          const spread = baseR * (0.65 + ph * 2.15);
+          const buoyY = ph * ph * 0.022; // hot exhaust rises subtly as it dissipates
+          _vec3.set(x, Math.sin(a) * spread + buoyY, Math.cos(a) * spread);
+          const puffScale = scSeed * (0.35 + ph * 1.85) * (0.75 + this.rpmNorm * 0.45);
+          // Taper down cleanly to 0 at end of life so puffs fade seamlessly
+          const lifeEnv = Math.sin(ph * Math.PI);
+          _scale.setScalar(puffScale * (0.35 + lifeEnv * 0.65));
+          _mat4.compose(_vec3, _invQ, _scale);
+          this.exhaustSmokeMesh.setMatrixAt(i, _mat4);
+        }
+        this.exhaustSmokeMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Sync world-space turbine centerline uniforms so FLIR thermal colormap & LiDAR sweep track yaw, zoom & hover accurately
+    this.turbineAssembly.getWorldPosition(_vec3);
+    this.turbineAssembly.getWorldQuaternion(_tmpQ);
+    for (const mat of [this.holoShellMat, this.holoCoreMat, this.holoBladeMat, this.holoSheathMat]) {
+      mat.uniforms.uTurbineOrigin.value.copy(_vec3);
+      mat.uniforms.uTurbineAxis.value.set(1, 0, 0).applyQuaternion(_tmpQ).normalize();
+      mat.uniforms.uTurbineScale.value = this.portalRoot.scale.x;
     }
 
     this.apertureMat.uniforms.uTime.value = this.elapsedClock;
@@ -1748,8 +2865,14 @@ export class PortalScene {
     this.holoCoreMat.uniforms.uDrift.value = motion;
     this.holoBladeMat.uniforms.uTime.value = this.elapsedClock;
     this.holoBladeMat.uniforms.uDrift.value = motion;
+    this.holoSheathMat.uniforms.uTime.value = this.elapsedClock;
+    this.holoSheathMat.uniforms.uDrift.value = motion;
     this.combustorMat.uniforms.uTime.value = this.elapsedClock;
     this.combustorMat.uniforms.uDrift.value = motion;
+    this.exhaustPlumeMat.uniforms.uTime.value = this.elapsedClock;
+    this.exhaustPlumeMat.uniforms.uDrift.value = motion;
+    this.exhaustInnerPlumeMat.uniforms.uTime.value = this.elapsedClock;
+    this.exhaustInnerPlumeMat.uniforms.uDrift.value = motion;
 
     // Update 280 rising instanced bokeh dust particles facing camera
     if (!paused && !this.prefersReducedMotion) {

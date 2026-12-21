@@ -251,80 +251,121 @@ export class SpatialCards {
     const extraWave = ref.el.querySelector('.hc-extra-wave') as HTMLElement;
 
     if (ref.def.vizType === 'tach-spark') {
-      // Tachometer arc gauge right side
+      // Precision calibrated tachometer arc gauge right side (11 radial ticks + subtle redline zone)
       const pct = THREE.MathUtils.clamp((r.velocity - min) / span, 0, 1);
       const angleDeg = -125 + pct * 250;
+      const ticks = Array.from({ length: 11 }, (_, i) => {
+        const a = ((-125 + i * 25) * Math.PI) / 180;
+        const r1 = 23.5;
+        const r2 = i % 2 === 0 ? 27.2 : 25.8;
+        const x1 = 44 + Math.sin(a) * r1;
+        const y1 = 44 - Math.cos(a) * r1;
+        const x2 = 44 + Math.sin(a) * r2;
+        const y2 = 44 - Math.cos(a) * r2;
+        const stroke = i >= 9 ? 'rgba(248,113,113,0.75)' : 'rgba(148,163,184,0.42)';
+        return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="${i % 2 === 0 ? 1.2 : 0.8}" stroke-linecap="round"/>`;
+      }).join('');
       ref.vizEl.innerHTML = `
         <svg viewBox="0 0 88 64" class="hc-tach-svg" aria-hidden="true">
           <defs>
             <linearGradient id="tachGrad" x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stop-color="#00E5FF" />
-              <stop offset="72%" stop-color="#34D399" />
-              <stop offset="100%" stop-color="#FFB020" />
+              <stop offset="68%" stop-color="#34D399" />
+              <stop offset="90%" stop-color="#FFB020" />
+              <stop offset="100%" stop-color="#F87171" />
             </linearGradient>
           </defs>
-          <path d="M 14 52 A 30 30 0 1 1 74 52" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="5" stroke-linecap="round"/>
-          <path d="M 14 52 A 30 30 0 1 1 74 52" fill="none" stroke="url(#tachGrad)" stroke-width="5" stroke-linecap="round"
+          <path d="M 14 52 A 30 30 0 1 1 74 52" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M 65.5 23 A 30 30 0 0 1 74 52" fill="none" stroke="rgba(248,113,113,0.28)" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M 14 52 A 30 30 0 1 1 74 52" fill="none" stroke="url(#tachGrad)" stroke-width="4.5" stroke-linecap="round"
             stroke-dasharray="${(pct * 134).toFixed(1)} 160"/>
+          ${ticks}
           <g transform="translate(44,44) rotate(${angleDeg.toFixed(1)})">
-            <line x1="0" y1="0" x2="0" y2="-24" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+            <polygon points="-1.2,3 0,-22 1.2,3" fill="#f8fafc"/>
           </g>
-          <circle cx="44" cy="44" r="3.5" fill="#00E5FF"/>
+          <circle cx="44" cy="44" r="3.8" fill="#0f172a" stroke="#00E5FF" stroke-width="1.4"/>
+          <circle cx="44" cy="44" r="1.4" fill="#00E5FF"/>
         </svg>
       `;
 
-      // Live jagged cyan waveform sparkline strip underneath
-      const pts = ref.history
-        .map((v, i) => {
-          const x = (i / (ref.history.length - 1)) * 260;
-          const y = 26 - THREE.MathUtils.clamp((v - min) / span, 0.08, 0.92) * 20 + Math.sin(i * 2.1) * 5;
-          return `${x.toFixed(1)},${THREE.MathUtils.clamp(y, 2, 30).toFixed(1)}`;
-        })
-        .join(' ');
+      // Realistic multi-harmonic damped RPM/vibration waveform + subtle cyan fill + live endpoint dot
+      const rawPts = ref.history.map((v, i) => {
+        const x = (i / (ref.history.length - 1)) * 256;
+        const norm = THREE.MathUtils.clamp((v - min) / span, 0.14, 0.88);
+        const harmonic =
+          Math.sin(i * 0.85 + this.simTick * 0.2) * 2.4 +
+          Math.cos(i * 1.9 + this.simTick * 0.1) * 1.15;
+        const y = THREE.MathUtils.clamp(27 - norm * 19 + harmonic, 3.5, 29);
+        return { x, y };
+      });
+      const pts = rawPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      const areaD = `M 0,32 L ${pts.replace(/ /g, ' L ')} L 256,32 Z`;
+      const last = rawPts[rawPts.length - 1];
       extraWave.innerHTML = `
         <svg viewBox="0 0 260 32" preserveAspectRatio="none" class="hc-wave-svg" aria-hidden="true">
-          <line x1="0" y1="16" x2="260" y2="16" stroke="rgba(0,229,255,0.16)" stroke-dasharray="3 3"/>
-          <polyline points="${pts}" fill="none" stroke="#00E5FF" stroke-width="1.5" stroke-linejoin="round"/>
+          <defs>
+            <linearGradient id="rpmWaveFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.28"/>
+              <stop offset="100%" stop-color="#00E5FF" stop-opacity="0.01"/>
+            </linearGradient>
+          </defs>
+          <line x1="0" y1="8" x2="260" y2="8" stroke="rgba(148,163,184,0.10)" stroke-width="0.7"/>
+          <line x1="0" y1="16" x2="260" y2="16" stroke="rgba(0,229,255,0.16)" stroke-dasharray="3 4" stroke-width="0.7"/>
+          <line x1="0" y1="24" x2="260" y2="24" stroke="rgba(148,163,184,0.10)" stroke-width="0.7"/>
+          <path d="${areaD}" fill="url(#rpmWaveFill)"/>
+          <polyline points="${pts}" fill="none" stroke="#00E5FF" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+          <circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="2.6" fill="#e0f2fe" stroke="#00E5FF" stroke-width="1.2"/>
         </svg>
       `;
 
+      ref.footerEl.classList.remove('hc-footer--grid');
       ref.footerEl.innerHTML = `
         <span>N1: <strong>${r.n1.toFixed(1)}%</strong></span>
         <span>VIB: <strong>${r.vibration.toFixed(2)} mm/s</strong></span>
         <span>BEARING T: <strong>${Math.round(r.bearingTemp)}°C</strong></span>
       `;
     } else if (ref.def.vizType === 'thermal-chamber') {
-      // Photorealistic cross-section thermal nozzle plume graphic synced to live thermal readout
+      // Realistic dual-wall annular combustor cross-section schematic synced to live thermal readout
       const heatRatio = THREE.MathUtils.clamp((r.thermal - 450) / 400, 0, 1);
-      const hotStop = (35 + heatRatio * 30).toFixed(0);
+      const hotStop = (32 + heatRatio * 28).toFixed(0);
       ref.vizEl.innerHTML = `
         <div class="hc-thermal-box" aria-hidden="true">
           <svg viewBox="0 0 116 46" class="hc-thermal-svg">
             <defs>
-              <linearGradient id="nozFlame" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.3"/>
-                <stop offset="28%" stop-color="#2563eb" stop-opacity="0.45"/>
-                <stop offset="${hotStop}%" stop-color="#ff6b00" stop-opacity="0.95"/>
-                <stop offset="76%" stop-color="#fde047" stop-opacity="${(0.65 + heatRatio * 0.35).toFixed(2)}"/>
-                <stop offset="100%" stop-color="#ef4444" stop-opacity="0.55"/>
+              <linearGradient id="combPlumeGrad" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.72"/>
+                <stop offset="22%" stop-color="#f59e0b" stop-opacity="0.92"/>
+                <stop offset="${hotStop}%" stop-color="#fff3b0" stop-opacity="${(0.72 + heatRatio * 0.28).toFixed(2)}"/>
+                <stop offset="78%" stop-color="#f97316" stop-opacity="0.88"/>
+                <stop offset="100%" stop-color="#dc2626" stop-opacity="0.38"/>
               </linearGradient>
-              <radialGradient id="nozCore" cx="0.68" cy="0.5" r="0.38">
-                <stop offset="0%" stop-color="#ffffff" stop-opacity="${(0.45 + heatRatio * 0.45).toFixed(2)}"/>
-                <stop offset="48%" stop-color="#ffb020" stop-opacity="0.88"/>
-                <stop offset="100%" stop-color="#ff6b00" stop-opacity="0"/>
+              <radialGradient id="combIsoCore" cx="0.46" cy="0.5" r="0.38">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="${(0.50 + heatRatio * 0.42).toFixed(2)}"/>
+                <stop offset="52%" stop-color="#fb923c" stop-opacity="0.78"/>
+                <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
               </radialGradient>
             </defs>
-            <path d="M 4 10 L 34 10 L 56 16 L 82 14 L 112 18 L 112 28 L 82 32 L 56 30 L 34 36 L 4 36 Z"
-              fill="url(#nozFlame)" stroke="rgba(255,176,32,0.55)" stroke-width="0.9"/>
-            <ellipse cx="78" cy="23" rx="${(20 + heatRatio * 14).toFixed(1)}" ry="${(10 + heatRatio * 4).toFixed(1)}" fill="url(#nozCore)"/>
-            <line x1="20" y1="0" x2="20" y2="46" stroke="rgba(255,255,255,0.08)" stroke-width="0.7"/>
-            <line x1="58" y1="0" x2="58" y2="46" stroke="rgba(255,255,255,0.08)" stroke-width="0.7"/>
-            <line x1="94" y1="0" x2="94" y2="46" stroke="rgba(255,255,255,0.08)" stroke-width="0.7"/>
-            <line x1="0" y1="23" x2="116" y2="23" stroke="rgba(255,255,255,0.12)" stroke-dasharray="3 3" stroke-width="0.7"/>
+            <!-- Outer & inner ceramic liner walls -->
+            <path d="M 16 11 L 32 7 L 78 9 L 106 14" fill="none" stroke="rgba(148,163,184,0.55)" stroke-width="1.4"/>
+            <path d="M 16 35 L 32 39 L 78 37 L 106 32" fill="none" stroke="rgba(148,163,184,0.55)" stroke-width="1.4"/>
+            <!-- Swirl-cup injector dome -->
+            <path d="M 6 18 L 19 18 L 24 14 L 24 32 L 19 28 L 6 28" fill="rgba(51,65,85,0.65)" stroke="rgba(203,213,225,0.52)" stroke-width="1"/>
+            <!-- Dilution air cooling ports -->
+            <circle cx="44" cy="8.5" r="1.2" fill="#38bdf8" opacity="0.8"/>
+            <circle cx="62" cy="8.8" r="1.2" fill="#38bdf8" opacity="0.8"/>
+            <circle cx="44" cy="37.5" r="1.2" fill="#38bdf8" opacity="0.8"/>
+            <circle cx="62" cy="37.2" r="1.2" fill="#38bdf8" opacity="0.8"/>
+            <!-- Turbulent isothermal flame core -->
+            <path d="M 24 18 C 38 11, 68 12, 108 18 L 108 28 C 68 34, 38 35, 24 28 Z" fill="url(#combPlumeGrad)"/>
+            <ellipse cx="52" cy="23" rx="${(18 + heatRatio * 10).toFixed(1)}" ry="${(7 + heatRatio * 3).toFixed(1)}" fill="url(#combIsoCore)"/>
+            <!-- Centerline & exhaust arrow -->
+            <line x1="24" y1="23" x2="112" y2="23" stroke="rgba(255,255,255,0.16)" stroke-dasharray="2 3" stroke-width="0.7"/>
+            <path d="M 107 20.5 L 112 23 L 107 25.5" fill="none" stroke="rgba(253,186,116,0.75)" stroke-width="1" stroke-linecap="round"/>
           </svg>
         </div>
       `;
       extraWave.innerHTML = '';
+      ref.footerEl.classList.add('hc-footer--grid');
       ref.footerEl.innerHTML = `
         <span>TIT: <strong>${Math.round(r.tit)} K</strong></span>
         <span>FUEL FLOW: <strong>${r.fuelFlow.toFixed(2)} kg/s</strong></span>

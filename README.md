@@ -1,133 +1,134 @@
-# Desk Hologram Portal
+# Desk Hologram Portal — High-Bypass Dual-Spool Turbofan Cutaway
 
-A cross-device **WebAR Hologram Portal** built with Vite, TypeScript, and Three.js that places a physically grounded, interactive translucent cyan & amber-orange cutaway jet turbine hologram and four optical-glass telemetry cards onto a real desk.
+A cross-device **WebAR Hologram Portal & Metal-View Aerospace Simulation** built with Vite, TypeScript, and Three.js. It launches directly into the photorealistic **100% Metal / Hybrid Cutaway** view featuring woven carbon-composite fan blades, gleaming Ti-6Al-4V leading-edge erosion sheaths, a 115° stepped gunmetal nacelle cutaway, 1,198 instanced blades and vanes, dual-spool counter-rotating kinematics, a 12-burner annular combustor, and four razor-sharp optical-glass telemetry cards anchored directly to live 3D sub-assemblies.
 
-Zero external CDN models, HDRIs, audio files, or fonts are required. All procedural PBR textures, `RoomEnvironment` IBL reflections, GLSL shaders, SVG telemetry charts, QR codes, and Web Audio cues run locally out of the box.
-
----
-
-## 1. Project Overview & Live Capabilities
-
-- **Hero 3D Object:** High-detail procedural horizontal jet turbine cutaway with:
-  - Translucent sapphire-cyan Fresnel outer shroud & CAD wireframe overlays (`EdgesGeometry`)
-  - Tapered intake nose spinner cone and **24 spinning twisted airfoil fan blades** (`InstancedMesh`)
-  - Counter-rotating Stage 2 fan blades + **5 axial compressor rotor stages** visible right through the glass casing
-  - Glowing electric cyan central coaxial shaft, stator rings, and curved `TubeGeometry` coolant conduits
-  - Pulsing saturated **amber-orange (`#FF6B00` / `#FFB020`) internal combustion chamber** flame loops & manifolds
-- **Visual Modes (1-Tap Toggle):**
-  - **Hologram Cutaway (default):** Crystal-clear translucent cyan Fresnel shell with glowing internal blades and amber combustion core.
-  - **Hybrid Physical + Holo:** Brushed gunmetal titanium PBR hardware blended with subtle cyan Fresnel optical scanlines.
-- **Four Razor-Sharp Optical-Glass Telemetry Cards (2D HTML/CSS + Live Projected SVG Elbow Leaders):**
-  1. `ROTOR STAGE 1` — Core Velocity (`14,106 RPM` · `Nominal`) with live tachometer arc & waveform sparkline
-  2. `COMBUSTION CHAMBER` — Thermal Output (`644 °C` · `Stable`) with glowing thermal cutaway graphic
-  3. `THERMODYNAMICS` — Energy Efficiency (`94.6 %` · `Optimal`) with filled area sparkline
-  4. `DIAGNOSTICS` — Maintenance Cycle (`In 14d` · `Active`) with 4-channel health bars
-- **Drop-In Asset Slots:** Optional `customModelUrl` (`.glb` with local Draco + KTX2 decoders) and `usdzModelUrl` (Apple AR Quick Look) in `src/config.ts`.
+Zero external CDN models, HDRIs, audio files, or fonts are required. Every procedural PBR texture, `RoomEnvironment` IBL reflection, GLSL shader, SVG telemetry chart, QR code, and Web Audio cue runs locally out of the box.
 
 ---
 
-## 2. Three-Tier Cross-Device Compatibility Matrix
+## 1. Metal View Engineering Gallery (10 Detailed Reference Renders)
+
+All 10 renders are also viewable inside the live app via the **Gallery** button (top bar, bottom thumb bar, or keyboard shortcut **`G`**).
+
+### 01 · Hero Titanium Cutaway
+![01 Hero Titanium Cutaway](./public/assets/gallery/01_metal_hero_cutaway.jpg)
+Full 115° stepped cutaway displaying the machined double-walled gunmetal acoustic nacelle (`#141923`), wide-chord fan mouth, 6-stage HP axial compressor, 12-burner annular combustor, and recessed electric cyan optical emitter pedestal (`#00E5FF`).
+
+### 02 · 22 Wide-Chord S-Swept Composite Fan Blades
+![02 Wide-Chord S-Swept Fan Blades](./public/assets/gallery/02_metal_fan_blades.jpg)
+Macro front intake view modeled after wide-chord GEnx / GE90 architecture: **22 lofted NACA cambered S-swept woven carbon-composite blades** twisting from **56° pitch at the root to 18° at the tip**, separate **Ti-6Al-4V leading-edge erosion sheaths** wrapped onto the front 17% of every blade, interlocking dovetail root platforms, glossy obsidian spinner cone with painted white spiral safety swirl, **22 anodized retainer clip tabs**, and **36 axial intake flange bolts**.
+
+### 03 · 6-Stage HP Axial Compressor
+![03 6-Stage HP Axial Compressor](./public/assets/gallery/03_metal_compressor_stages.jpg)
+Six progressively tighter-radius counter-rotating high-pressure rotor disks stepping from **36 → 42 → 48 → 54 → 60 → 68 blades** (**308 rotor blades**), alternated with six opposite-pitch stationary stator rings (**30 → 36 → 42 → 48 → 54 → 62 = 272 vanes**), inter-stage stepped rotor drum spacers, outer stator shrouds, and an external **VIGV (Variable Inlet Guide Vane)** actuator rail.
+
+### 04 · 12-Burner Annular Combustor Core
+![04 12-Burner Annular Combustor Core](./public/assets/gallery/04_metal_combustor_cutaway.jpg)
+Toroidal SiC ceramic-matrix liner housing **12 curved swirl-cup burner arches** fed by **12 radial fuel-injector stems** tied directly into an exterior manifold ring. Dynamic combustion plasma glows organically inside the core (nominal **644 °C**, TIT **1350 K**) with tightly scoped point-light attenuation so warm bounce light never leaks onto the front fan or cyan pedestal rings. Burner can `#1` serves as the localized pulsing thermal-anomaly zone.
+
+### 05 · HP/LP Turbine, 12 Radial Struts & 16 Scalloped Chevrons
+![05 HP/LP Turbine & Scalloped Chevrons](./public/assets/gallery/05_metal_exhaust_turbine.jpg)
+Rear propulsion section pairing a **2-stage HP turbine** (`38 / 44` blades on the counter-rotating HP spool) and **2-stage LP turbine** (`48 / 54` blades on the LP spool) with **3 stationary NGV rings** (`36 / 40 / 44` vanes). Terminates in a closed double-walled convergent `LatheGeometry` exhaust nozzle with **24 flange bolts**, **12 straight radial airfoil frame struts**, **16 sculpted beveled chevron petals** contoured along the tapered rear rim, and a multi-ribbed supersonic inner tailcone.
+
+### 06 · Exploded Dual-Spool Assembly
+![06 Exploded Dual-Spool Assembly](./public/assets/gallery/06_metal_exploded_assembly.jpg)
+Clean longitudinal separation along the engine `X` axis showing `intake_cone`, `fan_stage_1`, `compressor_stages`, `combustion_chamber`, and `exhaust_nozzle`. Mirrors the live **Exploded View** slider (`0–100%`) while keeping the scoped combustor light locked to `combustion_chamber`.
+
+### 07 · Core Flow Splitter, 40 Bypass OGVs & 3-Stage LP Booster
+![07 Core Splitter, 40 OGVs & LP Booster](./public/assets/gallery/07_metal_ogv_booster.jpg)
+Aerodynamic core flow splitter lip cleanly dividing cold bypass airflow across **40 cambered Bypass Outlet Guide Vanes (OGVs)** from core airflow entering the **3-stage LP booster compressor** (`32 / 36 / 42` rotors + `28 / 32 / 38` stators). Eliminates any hollow void behind the front fan.
+
+### 08 · Coaxial Dual-Spool Shaft & Epicyclic Bearing Cages
+![08 Coaxial Dual-Spool & Bearing Cage](./public/assets/gallery/08_metal_bearing_shaft.jpg)
+Concentric inner LP shaft nested inside a thicker ribbed HP outer drum with labyrinth knife-edge seal collars and **two exposed 16-ball steel roller bearing cages** orbiting at true epicyclic `0.46×` shaft angular velocity.
+
+### 09 · Finned Accessory Gearbox & Bleed-Air Hydraulics
+![09 Finned Accessory Gearbox & Hydraulics](./public/assets/gallery/09_metal_gearbox_hydraulics.jpg)
+CNC-machined lower accessory gearbox featuring longitudinal cooling fins, dual chamfered end caps, side accessory pump cylinder, structural shroud mounting brackets, hydraulic manifolds, and top pylon mounting deck.
+
+### 10 · Full Metal View HUD Studio
+![10 Full Metal View HUD Studio](./public/assets/gallery/10_metal_blueprint_hud.jpg)
+Complete Desktop 3D Studio presentation with the four frosted optical-glass telemetry cards (`ROTOR STAGE 1`, `COMBUSTION CHAMBER`, `THERMODYNAMICS`, `DIAGNOSTICS`), dynamic SVG elbow leaders tracking exact 3D `Object3D` anchor nodes, and automatic right-card reflow when the **Parameter Controls** drawer opens.
+
+---
+
+## 2. Mechanical Bill of Blades & Coupled Physics
+
+| Sub-Assembly | Named Node | Blade / Hardware Count | Spool / Motion |
+| --- | --- | --- | --- |
+| **Ogive Spinner** | `intake_cone` | Spiral safety swirl + `22` clip tabs | LP Spool (`1.00×`) |
+| **Front Wide-Chord Fan** | `fan_stage_1` | `22` S-swept carbon blades + `22` Ti sheaths + `22` root platforms | LP Spool (`1.00×`) |
+| **Bypass Transition** | `fan_stage_1` / `compressor_stages` | Core splitter lip + `40` OGVs + 3-stage LP booster (`32/36/42` rotors, `28/32/38` stators) | Rotors on LP (`1.00×`) |
+| **HP Axial Compressor** | `compressor_stages` | 6 stages: `36/42/48/54/60/68` rotors (`308`) + `30/36/42/48/54/62` stators (`272`) | HP Spool (`-1.48×`) |
+| **Dual-Spool Shaft** | `central_shaft` | LP shaft + HP drum + `11` seal collars + `2 × 16` bearing balls | Bearing cages (`0.46×`) |
+| **Annular Combustor** | `combustion_chamber` | `12` burner arches + `12` radial fuel stems + manifold ring | Stationary (live flame shader) |
+| **HP Turbine** | `exhaust_nozzle` | 2 stages: `38/44` rotors + `36/40` NGVs | HP Spool (`-1.48×`) |
+| **LP Turbine** | `exhaust_nozzle` | 2 stages: `48/54` rotors + `44/44` NGVs | LP Spool (`1.00×`) |
+| **Exhaust Nozzle** | `exhaust_nozzle` | Double-walled convergent nozzle + `12` radial struts + `16` beveled chevrons + `24` flange bolts + ribbed tailcone | Stationary |
+| **Outer Nacelle** | `outer_shroud` | 115° stepped cutaway + `36` intake bolts + pylon deck + finned gearbox + bleed ducts | Stationary |
+
+**Total Instanced Blades & Vanes:** **1,198** precision airfoil elements rendered via `InstancedMesh` for smooth real-time performance.
+
+---
+
+## 3. Visual Modes & Live Simulation Controls
+
+- **Default Launch Mode — Metal / Hybrid Cutaway (`100% Metal`):**
+  - Woven dark carbon-composite fan blades (`#161D27`), brushed Ti-6Al-4V sheaths (`#D0DCE8`), glossy obsidian spinner dome (`#101620`), steel bearing balls & flange bolts (`#CBD5E1`), cool aerospace front-left intake fill light (`#D8EFFF`), and ultra-restrained selective bloom (`threshold: 0.95`, `strength: 0.065`) so zero white or orange glare ever fogs blade detail or tints the cyan emitter pedestal.
+  - Retains crisp subtle cyan holographic edge traces (`holoAccentWireMat` at `0.14` opacity) along the cutaway nacelle.
+- **1-Tap Layer Switches:** `Hybrid` (default 100% Metal), `Hologram` (translucent sapphire-cyan Fresnel cutaway), and `Thermal` (false-color thermal gradient).
+- **Operating Regime Presets:** `Idle`, `Cruise` (`14,106 RPM` / `644 °C`), `Max` (`16,400 RPM` with pulsing exhaust shock rings), and `Anomaly` (localized unstable burner can `#1`, exploded inspection, elevated vibration & warning pills). Presets preserve your active Metal/Hologram blend.
+- **Parameter Sliders & Toggles:** Throttle/RPM, Combustor Heat (with `Coupled Heat` toggle), Exploded View (`0–100%`), Turbine Rotation, Hologram/Metal blend, Beam & Bloom, Maintenance Cycle, `Airflow` streamlines (`120` accelerating ribbons), `Auto-Spin`, and `Reset All` (returns cleanly to Hybrid 100% Metal).
+- **Non-Overlapping Layout:** Opening **Controls** on desktop (`>= 1120px`) smoothly shifts the right telemetry cards left (`right: 348px`) and updates projected SVG elbow leaders live every frame so zero card text is ever clipped.
+
+---
+
+## 4. Three-Tier Cross-Device Compatibility Matrix
 
 | Tier | Target Platforms & Browsers | Tracking & Rendering Strategy | Fallbacks & Safeguards |
 | --- | --- | --- | --- |
 | **Tier 1 — WebXR** | Android Chrome, Samsung Internet, XR Headsets | `immersive-ar` with `requiredFeatures: ['hit-test']` and optional `dom-overlay`, `anchors`, `light-estimation`, `local-floor`. | Automatically drops to Tier 2 or Tier 3 if WebXR is unsupported or rejected. |
 | **Tier 2 — Live Camera Desk AR** | iOS Safari (iPhone/iPad) & non-WebXR mobile browsers | Rear camera `getUserMedia` into `<video playsinline muted autoplay>` behind transparent WebGL canvas (`alpha: true`, `scene.background = null`). | Tap-to-place on virtual horizontal desk plane; optional native Apple AR Quick Look `<a rel="ar">` when `CONFIG.usdzModelUrl` is set. |
-| **Tier 3 — Virtual Desk 3D Studio** | Desktop browsers, Firefox without WebXR, or camera-denied sessions | Dark architectural obsidian matte desk with subtle cyan perspective drafting grid, `OrbitControls`, keyboard controls, and offline scannable QR handoff. | Zero dead ends; always usable immediately even without camera permissions. |
-| **In-App Browser Guard** | Instagram, TikTok, Facebook, Messenger, LinkedIn, WeChat, LINE WebViews | Detects restricted embedded WebView user agents before camera/WebXR can fail. | Clean "Copy Link / Open in Chrome or Safari" escape card + 1-tap Desktop Studio option. |
+| **Tier 3 — Virtual Desk 3D Studio** | Desktop browsers, Firefox without WebXR, or camera-denied sessions | Dark architectural obsidian matte desk with subtle cyan perspective drafting grid, `OrbitControls`, keyboard shortcuts, and offline QR handoff. | Zero dead ends; immediately usable without camera permissions. |
+| **In-App Browser Guard** | Instagram, TikTok, Facebook, Messenger, LinkedIn, WeChat, LINE WebViews | Detects restricted embedded WebView user agents before camera/WebXR can fail. | Clean copy-link escape card + 1-tap Desktop Studio option. |
 
 ---
 
-## 3. Architecture & Complete Module Map
+## 5. Architecture & Module Map
 
 ```text
-index.html (DOM Shell + Video Passthrough + SVG Leader Layer + Modals)
+index.html (DOM Shell + Video Passthrough + SVG Leader Layer + Gallery & Modals)
    │
    ▼
 src/main.ts (Unified WebXR-compatible setAnimationLoop + Disposal)
    ├── src/types.ts              Strict TypeScript interfaces & state types
-   ├── src/config.ts             Centralized configuration, cards & scale caps
+   ├── src/config.ts             Centralized configuration, defaultVisualMode ('hybrid'), cards & scale caps
    ├── src/capabilityRouter.ts   OS/Browser/WebXR/WebView/Software-GL detection
    ├── src/texturesAndShaders.ts Procedural PBR textures & GLSL Fresnel/combustor shaders
-   ├── src/portalScene.ts        Renderer, IBL, occlusion cloak, pedestal, turbine & GLB loader
+   ├── src/portalScene.ts        Renderer, IBL, occlusion cloak, pedestal, 1,198-blade turbine & GLB loader
    ├── src/trackingManager.ts    Tier 1 WebXR, Tier 2 Live Camera, Tier 3 OrbitControls
    ├── src/spatialCards.ts       2D frosted glass HUD cards, 1 Hz telemetry & SVG elbow lines
    ├── src/audioAndHaptics.ts    Procedural Web Audio synth & guarded navigator.vibrate
-   ├── src/uiAndMedia.ts         9-state UX controller, gestures, snapshot PNG & QR modal
+   ├── src/uiAndMedia.ts         9-state UX controller, Parameter Controls, 10-image Gallery, snapshot & QR
    └── src/uiController.ts       Public facade re-exporting UIController & helpers
 ```
 
-| File | Responsibility |
-| --- | --- |
-| `src/types.ts` | Defines `VisualMode`, `DeliveryTier`, `AppUXState`, `CardDefinition`, `TelemetryReading`, `CapabilityReport`, and analytics event types. |
-| `src/config.ts` | Single edit point for `customModelUrl`, `usdzModelUrl`, `telemetryEndpoint`, colors, real-world meter scale, reveal timings, and all 4 card specs. |
-| `src/capabilityRouter.ts` | Safely feature-detects `'xr' in navigator`, `isSessionSupported('immersive-ar')`, `getUserMedia`, embedded social WebViews, `prefers-reduced-motion`, and software WebGL rasterizers. |
-| `src/texturesAndShaders.ts` | Generates brushed gunmetal titanium albedo/roughness/bump maps, obsidian desk maps, AO contact halo, restrained light-spill decal, cyan drafting grid, dust mote sprite, dark aerospace lab dome, and WebGL1/WebGL2-safe GLSL shaders. |
-| `src/portalScene.ts` | Initializes ACES Filmic PBR renderer, `RoomEnvironment` IBL, tight 1024×1024 shadow map, 3-layer desk grounding, invisible occlusion cloak (`renderOrder: 0`), dark gunmetal pedestal (`renderOrder: 1`), translucent cutaway turbine (`renderOrder: 2–3`), and Draco/KTX2 `.glb` auto-loader. |
-| `src/trackingManager.ts` | Manages WebXR hit-test/anchors/light-estimation, iOS Safari rear-camera passthrough, tap placement, tracking-loss dimming, and Desktop `OrbitControls`. |
-| `src/spatialCards.ts` | Renders 4 razor-sharp HTML/CSS frosted glass cards with live inline SVG gauges/charts, caps `fetchTelemetry()` strictly at 1 Hz, and projects 3D `turbineAssembly` sub-component anchors to crisp SVG elbow leader lines every frame. |
-| `src/audioAndHaptics.ts` | Synthesizes portal ignition hum, crystalline card click, and relocate sweep with native Web Audio API (unlocked inside click handler for iOS Safari) plus guarded haptics. |
-| `src/uiAndMedia.ts` / `src/uiController.ts` | Implements the 9-state UX machine, touch/pinch gestures, `beforexrselect` UI isolation, PNG snapshot compositor, local QR code modal, ARIA-live telemetry mirror, and interruption recovery. |
-| `src/main.ts` | Boots capabilities, wires all modules, runs the unified `setAnimationLoop`, and tears down GPU/MediaStream resources on `pagehide`. |
-
 ---
 
-## 4. Spatial Engineering, Visual Realism & Performance Budgets
+## 6. Keyboard Shortcuts (Desktop 3D Studio)
 
-### Real-World Meter Scale
-| Element | Dimension |
-| --- | --- |
-| Emitter Pedestal Outer Diameter | `0.28 m` |
-| Emitter Aperture Inner Diameter | `0.20 m` |
-| Hero Assembly Height | `0.28 m` |
-| Custom GLB Auto-Normalization | `0.26 m` max extent, bottom-centered |
-| Camera Clipping Planes | `near: 0.05 m`, `far: 25 m` |
-| Pinch Scale Range | `0.6x` – `1.6x` |
-
-### Recessed Portal Occlusion & 3-Layer Desk Grounding
-- **`renderOrder = 0` (Occlusion Cloak):** Invisible open-top cylinder (`colorWrite: false`, `depthWrite: true`) beneath `Y = 0` masks the lower turbine smoothly as it rises from `Y = -0.32 m` to `Y = 0.015 m`.
-- **`renderOrder = 1` (Emitter Pedestal & Grounding):**
-  - `Y = 0.0005`: `THREE.ShadowMaterial({ opacity: 0.42 })` real-time shadow catcher
-  - `Y = 0.0008`: Soft radial dark AO contact halo underneath pedestal flange
-  - `Y = 0.0011`: Restrained feathered cyan tabletop light-spill decal
-  - Flush brushed gunmetal collar with concentric LED aperture rings and 16 instanced hex bolts
-- **`renderOrder = 2–3` (Cutaway Turbine & Volumetric Cone):** Translucent cyan Fresnel glass shell (`depthWrite: false`, additive blending, zero white blowout), crisp CAD `EdgesGeometry` outlines, fiery amber combustion loops, and floating dust motes inside a soft rising beam.
-
-### Mobile Performance & Thermal Ceilings
-- **Pixel Ratio:** Clamped strictly to `Math.min(window.devicePixelRatio || 1, 1.75)` (`1.0` on software WebGL).
-- **Post-Processing:** Zero `UnrealBloomPass` or heavy full-screen shaders—preserves crisp blade detail, dark contrast, mobile FPS, and transparent camera passthrough.
-- **Triangle & Draw-Call Budget:** Designed for **< 45,000 triangles** and **< 30 draw calls** via `InstancedMesh` and `mergeGeometries`.
-- **GC Discipline:** Pre-allocated module-level scratch math objects (`_mat4`, `_quat`, `_euler`, `_vec3`, `_scale`) ensure zero per-frame allocations inside the render loop.
-- **Memory Lifecycle:** `dispose()` tears down geometries, materials, procedural textures, `PMREMGenerator` render targets, loaders, `AudioContext`, and stops all `MediaStream` tracks on exit.
-
----
-
-## 5. Complete 9-State User Journey & Gesture Reference
-
-1. **Landing Screen:** Live dark lab preview visible immediately behind a sleek bottom-center glass card with **Launch Desk Portal** (never auto-requests camera on load).
-2. **In-App Browser Guard:** Intercepts Instagram, TikTok, Facebook, Messenger, LinkedIn, WeChat, and LINE WebViews with copy-link guidance.
-3. **Camera Permission Primer:** Displays strict on-device privacy notice before OS dialog + 1-tap fallback to Virtual Desk 3D Studio.
-4. **Surface Scanning & Alignment:** Animated reticle and guidance banner; shows a helpful low-texture desk hint after `6 s`.
-5. **Choreographed 1.8 s Reveal:**
-   - `0.0–0.4 s`: Pedestal LED rings illuminate + haptic pulse + synthesized hum
-   - `0.4–0.7 s`: Soft cyan volumetric beam rises
-   - `0.7–1.3 s`: Cutaway turbine rises smoothly out of the occlusion cloak
-   - `1.3–1.8 s`: Telemetry cards fan in with `120 ms` stagger
-6. **Active Exploration:** Tap any card to focus its subsystem & open the synced ARIA-live Detail Drawer; drag horizontally with 1 finger to rotate (`Y`-axis); pinch with 2 fingers to scale (`0.6x–1.6x`). UI overlays block `beforexrselect` and `pointerdown`/`touchstart` propagation.
-7. **Relocate Mode:** Smoothly retracts the turbine into the portal, deletes the old `XRAnchor`, and re-enters reticle scanning without reloading.
-8. **Tracking Loss Recovery:** Smoothly dims the hologram and displays a calm re-lock prompt—never snaps or teleports.
-9. **Interruption & Context Recovery:** Handles `visibilitychange`, `webglcontextlost`, `webglcontextrestored`, and WebXR `end` with a clean **Tap to Resume Portal** screen.
-
-### Keyboard Shortcuts (Desktop 3D Studio)
 - `1`–`4`: Inspect telemetry cards (`Rotor Stage 1`, `Combustion Chamber`, `Thermodynamics`, `Diagnostics`)
-- `V`: Toggle `Hologram` / `Hybrid` visual mode
+- `V`: Toggle `Hybrid` (Metal) / `Hologram` visual mode
+- `P`: Open / close **Parameter Controls** drawer
+- `G`: Open **Metal View Engineering Gallery** (use `←` / `→` to step through all 10 renders)
 - `C`: Toggle telemetry cards visibility
 - `M`: Mute / unmute procedural Web Audio
 - `R`: Reset camera and portal scale/rotation
-- `Esc`: Close open drawer or modal
+- `Esc`: Close open drawer, Controls, Gallery, or modal
 
 ---
 
-## 6. Quick Start & Local HTTPS Mobile Testing Guide
+## 7. Quick Start & Local HTTPS Mobile Testing
 
 ```sh
 npm install
@@ -135,88 +136,18 @@ npm run typecheck   # strict TypeScript check (tsc --noEmit)
 npm run build       # production bundle into dist/
 ```
 
-- **Standard local dev (HTTP on port 3000):**
-  ```sh
-  npm run dev
-  ```
-- **Local Wi-Fi HTTPS for real phones (camera & WebXR require HTTPS):**
-  ```sh
-  npm run dev:https
-  ```
-  (Enables `@vitejs/plugin-basic-ssl` with `server: { host: '0.0.0.0', port: 3000 }`.)
+- **Local dev (HTTP on port 3000):** `npm run dev`
+- **Local Wi-Fi HTTPS for real phones (camera & WebXR require HTTPS):** `npm run dev:https`
 
-### Testing on Android (Chrome / Samsung Internet)
-1. Ensure your PC and Android phone are on the same Wi-Fi network.
-2. Open `https://<your-pc-lan-ip>:3000` in Chrome.
-3. Accept the temporary self-signed certificate (*Advanced → Proceed*).
-4. Tap **Launch Desk Portal** → **Allow Camera & Start** to enter markerless WebXR.
-5. For live logs & shader inspection, connect via USB and open `chrome://inspect#devices` on desktop Chrome.
-
-### Testing on iPhone (Safari)
-1. Open `https://<your-pc-lan-ip>:3000` in Safari (or tap **Open on Phone** in Studio mode and scan the QR code).
-2. Tap *Show Details → Visit this website* to trust the temporary local dev certificate.
-3. Tap **Launch Desk Portal** → **Allow Camera & Start** to enter Live Camera Desk AR, then tap your desk to place the hologram.
+### Customization (`src/config.ts`)
+- **Custom `.glb` (Draco + KTX2):** Set `customModelUrl: './models/my-turbine.glb'` (local decoders live in `public/decoders/`).
+- **Apple AR Quick Look `.usdz`:** Set `usdzModelUrl: './models/my-turbine.usdz'`.
+- **Live Telemetry Endpoint (1 Hz cap):** Set `telemetryEndpoint` or `VITE_TELEMETRY_URL`.
 
 ---
 
-## 7. Customization Guide
+## 8. Troubleshooting & Performance Notes
 
-All primary configuration lives in `src/config.ts`:
-
-- **Custom `.glb` (Draco + KTX2):**
-  ```ts
-  customModelUrl: './models/my-turbine.glb',
-  ```
-  Place Draco/Basis-compressed assets in `public/models/`. Local decoders are already bundled in `public/decoders/`. Loaded meshes automatically receive cyan Fresnel hologram shading; meshes whose names match `/combust|burn|flame|core|chamber|hot|plasma/i` automatically receive the pulsing amber-orange thermal shader.
-- **Custom Apple AR Quick Look `.usdz`:**
-  ```ts
-  usdzModelUrl: './models/my-turbine.usdz',
-  ```
-  When non-empty, the native `<a rel="ar">` **Quick Look** button automatically appears in the bottom thumb bar.
-- **Live Telemetry Endpoint (1 Hz cap):**
-  ```ts
-  telemetryEndpoint: 'https://api.example.com/turbine/telemetry',
-  ```
-  Or set `VITE_TELEMETRY_URL` in `.env`. Accepted JSON numeric keys (flat object or nested under `values`): `rpm`/`velocity`, `temp`/`thermal`, `efficiency`, `maint`/`maintenance`.
-- **Printed Marker / Coaster Guidelines (Optional Future Extension):** Use matte uncoated paper/cardstock (`>= 12 cm × 12 cm`, `300 DPI`), avoid glossy lamination to prevent desk glare, and use high-contrast asymmetric geometric artwork.
-
----
-
-## 8. Production Deployment & QR Code Governance
-
-Deploy `dist/` to **Vercel**, **Netlify**, or **Cloudflare Pages** (all provide automatic HTTPS + global CDN caching).
-
-Recommended HTTP response headers when embedding inside an iframe:
-```http
-Permissions-Policy: camera=(self), xr-spatial-tracking=(self)
-```
-
-For printed QR codes on desks or trade-show cards, always encode a **short redirect URL on your own domain** (for example `https://your-domain.com/ar`) rather than a transient preview URL, so deployments can be upgraded or rolled back without reprinting cards.
-
----
-
-## 9. Real-World Troubleshooting Playbook
-
-| Issue | Likely Cause | Fix |
-| --- | --- | --- |
-| Reticle won't lock on desk | Smooth glass, mirror, or pure blank white surface | Place a matte notebook, coaster, or textured sheet in view and move the phone slowly side-to-side. |
-| Hologram washed out in sunlight | Direct harsh window glare on white desk | Increase contrast by keeping `Hybrid` mode available or dim desk glare; Fresnel edges stay legible without full-screen bloom. |
-| Floating text looks blurry/tilted | Low-res 3D world-space canvas text | Solved: cards render as razor-sharp 2D HTML/CSS overlays with projected SVG elbow leader lines. |
-| Camera fails inside Instagram/TikTok | Restricted embedded WebView | The In-App Browser Guard intercepts these user agents and prompts the user to copy the link into Safari or Chrome. |
-| Mobile device gets warm | Uncapped DPR or heavy post-processing | DPR is capped at `1.75` and `UnrealBloomPass` is disabled; total scene stays lightweight using `InstancedMesh`. |
-| iOS Safari reloads tab | GPU memory leak on mode switch | Explicit `dispose()` cleans geometries, materials, textures, PMREM targets, and stops all `MediaStream` tracks on exit. |
-| No audio plays on iPhone | iOS Safari autoplay policy | `AudioContext` is unlocked strictly inside the **Launch Desk Portal** user click handler. |
-| Black/paused screen after phone call | Background tab suspension or WebGL context loss | `visibilitychange` and `webglcontextlost` listeners pause the loop and present the **Tap to Resume Portal** screen. |
-
----
-
-## 10. Pre-Launch Real-Device QA Checklist
-
-- [ ] Tested desk lock on **dark wood**, **white laminate**, **matte fabric**, and **patterned notebook**
-- [ ] Tested under **bright daylight**, **warm desk lamp**, and **office fluorescent** lighting
-- [ ] Verified WebXR placement, `XRAnchor` drift stability, and `Relocate` cycle on Android Chrome
-- [ ] Verified iOS Safari rear-camera `playsinline` playback, tap-to-place, pinch scale, and PNG snapshot download
-- [ ] Verified Desktop `OrbitControls`, keyboard shortcuts (`1–4`, `V`, `C`, `M`, `R`, `Esc`), and local QR code scan
-- [ ] Verified In-App Browser Guard copy-link flow and camera-denied fallback into Virtual Desk 3D Studio
-- [ ] Verified lock-screen/call interruption recovery and zero console errors on throttled 4G
-- [ ] Verified `npm run typecheck` and `npm run build` exit with code `0`
+- **Zero Glare Blowout in Metal View:** `combustorLight` is parented inside `combustion_chamber` with `distance: 0.11, decay: 2.8`, `amberSpill` sits strictly behind the emitter pedestal rings (`0.16 × 0.16`, opacity `0.05–0.11`), and `UnrealBloomPass` runs at `threshold: 0.95` / `strength: 0.065` in Metal mode (disabled entirely during AR passthrough for crisp alpha and mobile battery life).
+- **Zero Mesh Gaps or Twisted Geometry:** Both the core flow splitter and the double-walled convergent exhaust nozzle orient cleanly along `+X`, radial exhaust struts and combustor fuel stems share exact right-handed `rotateX` phase math, and the 16 beveled chevron petals use an `InstancedMesh` row so `mergeGeometries` never mixes indexed and non-indexed geometries.
+- **Software WebGL Safety:** Caps DPR at `1.0`, disables CSS backdrop blur over CPU canvases, and guards all GPU/MediaStream cleanup inside `dispose()`.
