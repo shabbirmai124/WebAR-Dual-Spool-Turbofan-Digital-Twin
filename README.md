@@ -9,6 +9,8 @@
 [![WebXR](https://img.shields.io/badge/WebXR-immersive--ar-FF6B00?style=flat-square)](https://www.w3.org/TR/webxr/)
 [![License](https://img.shields.io/badge/License-BSL--1.0-34D399?style=flat-square)](./LICENSE)
 
+**Created & maintained by [Md Shabbir Mia](mailto:shabbirmia520@gmail.com)** (`shabbirmia520@gmail.com`).
+
 **Zero external CDN dependencies.** Every procedural PBR texture, `RoomEnvironment` IBL reflection, GLSL shader, SVG telemetry chart, Draco/KTX2 decoder, QR code generator, and Web Audio synthesizer cue runs 100% locally out of the box.
 
 ---

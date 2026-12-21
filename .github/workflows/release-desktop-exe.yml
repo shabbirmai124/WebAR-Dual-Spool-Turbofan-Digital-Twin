@@ -69,6 +69,8 @@ jobs:
             - Built-in local loopback server so WebGL2, Web Audio, WASM decoders, and optional webcam access run cleanly as a secure desktop context.
             - Hardware-accelerated `1440×900` dark studio window (`F11` fullscreen supported).
 
+            > **Author:** Md Shabbir Mia ([shabbirmia520@gmail.com](mailto:shabbirmia520@gmail.com))
+            >
             > **Note:** Binaries are unsigned open-source builds. On first launch, Windows SmartScreen may show a standard prompt — click **More info → Run anyway**.
           files: |
             desktop/release/AeroPulse-WebAR-Setup-*.exe

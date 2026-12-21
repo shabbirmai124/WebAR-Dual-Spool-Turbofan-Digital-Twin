@@ -3,6 +3,8 @@
   "private": true,
   "version": "1.0.0",
   "description": "Desk Telemetry Portal — WebXR & AR.js Hologram Portal with procedural 3D assets, custom scanline Fresnel shaders, clipping-plane portal reveal, floating data cards, USDZ export for iOS Quick Look, and printable desk marker.",
+  "author": "Md Shabbir Mia <shabbirmia520@gmail.com>",
+  "license": "BSL-1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
