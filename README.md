@@ -418,8 +418,8 @@ src/main.ts (Unified WebXR-compatible setAnimationLoop + clean pagehide disposal
 
 ### Installation & Build
 ```bash
-git clone https://github.com/shabbirmai124/WebAR-Hologram-.git
-cd WebAR-Hologram-
+git clone https://github.com/shabbirmai124/WebAR-Dual-Spool-Turbofan-Digital-Twin.git
+cd WebAR-Dual-Spool-Turbofan-Digital-Twin
 
 npm install
 npm run typecheck   # Strict TypeScript validation (tsc --noEmit)
@@ -494,7 +494,7 @@ Developed and maintained by **Md Shabbir Mia**.
 
 - **Name:** Md Shabbir Mia
 - **Email:** [shabbirmia520@gmail.com](mailto:shabbirmia520@gmail.com)
-- **GitHub:** [shabbirmai124/WebAR-Hologram-](https://github.com/shabbirmai124/WebAR-Hologram-)
+- **GitHub:** [shabbirmai124/WebAR-Dual-Spool-Turbofan-Digital-Twin](https://github.com/shabbirmai124/WebAR-Dual-Spool-Turbofan-Digital-Twin)
 
 For questions, collaborations, aerospace visualization inquiries, or bug reports, please reach out via email or open an issue on GitHub.
 
