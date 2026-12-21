@@ -1,0 +1,75 @@
+name: Build & Release Windows Desktop EXE
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install web app dependencies
+        run: npm install
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Install Electron packager dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Build Windows Installer & Portable EXE
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+
+      - name: List generated EXE artifacts
+        shell: pwsh
+        run: Get-ChildItem -Path desktop/release -File | Format-Table Name, Length
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: AeroPulse WebAR ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }} — Windows Desktop
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## AeroPulse WebAR — Dual-Spool Turbofan Digital Twin (Windows x64)
+
+            An interactive, zero-CDN 3D and aerospace visualization featuring a 1,198-blade high-bypass turbofan cutaway, live **Hybrid Metal**, **Hologram**, and **FLIR/CFD Thermal** modes, and real-time telemetry cards.
+
+            ### Downloads
+            - **`AeroPulse-WebAR-Setup-1.0.0-x64.exe`** — Standard Windows installer with desktop shortcut, Start Menu entry, and uninstaller.
+            - **`AeroPulse-WebAR-Portable-1.0.0-x64.exe`** — Standalone portable executable (run directly, no install required).
+
+            ### Highlights
+            - Runs **100% offline** with embedded Draco & Basis/KTX2 WASM decoders and procedural PBR textures.
+            - Built-in local loopback server so WebGL2, Web Audio, WASM decoders, and optional webcam access run cleanly as a secure desktop context.
+            - Hardware-accelerated `1440×900` dark studio window (`F11` fullscreen supported).
+
+            > **Note:** Binaries are unsigned open-source builds. On first launch, Windows SmartScreen may show a standard prompt — click **More info → Run anyway**.
+          files: |
+            desktop/release/AeroPulse-WebAR-Setup-*.exe
+            desktop/release/AeroPulse-WebAR-Portable-*.exe
