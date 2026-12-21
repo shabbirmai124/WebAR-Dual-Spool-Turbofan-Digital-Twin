@@ -17,19 +17,20 @@
 
 1. [Overview & Key Highlights](#1-overview--key-highlights)
 2. [Engineering Render Gallery (All 10 Views)](#2-engineering-render-gallery-all-10-views)
-3. [Mechanical Bill of Blades & Coupled Physics](#3-mechanical-bill-of-blades--coupled-physics)
-4. [Visual Modes, Shaders & Procedural PBR Pipeline](#4-visual-modes-shaders--procedural-pbr-pipeline)
-5. [Live Simulation Controls & Telemetry System](#5-live-simulation-controls--telemetry-system)
-6. [Three-Tier Cross-Device Compatibility Matrix](#6-three-tier-cross-device-compatibility-matrix)
-7. [9-State UX Flow & Safety Safeguards](#7-9-state-ux-flow--safety-safeguards)
-8. [Keyboard Shortcuts & Touch Gestures](#8-keyboard-shortcuts--touch-gestures)
-9. [Architecture, Module Map & Project Structure](#9-architecture-module-map--project-structure)
-10. [Quick Start, Scripts & Local HTTPS Mobile Testing](#10-quick-start-scripts--local-https-mobile-testing)
-11. [Configuration & Customization](#11-configuration--customization)
-12. [Audio, Haptics & Snapshot Export](#12-audio-haptics--snapshot-export)
-13. [Performance Engineering & Troubleshooting](#13-performance-engineering--troubleshooting)
-14. [Author & Contact](#14-author--contact)
-15. [License](#15-license)
+3. [Live App Captures, Visual Modes & Engineering Evolution](#3-live-app-captures-visual-modes--engineering-evolution)
+4. [Mechanical Bill of Blades & Coupled Physics](#4-mechanical-bill-of-blades--coupled-physics)
+5. [Visual Modes, Shaders & Procedural PBR Pipeline](#5-visual-modes-shaders--procedural-pbr-pipeline)
+6. [Live Simulation Controls & Telemetry System](#6-live-simulation-controls--telemetry-system)
+7. [Three-Tier Cross-Device Compatibility Matrix](#7-three-tier-cross-device-compatibility-matrix)
+8. [9-State UX Flow & Safety Safeguards](#8-9-state-ux-flow--safety-safeguards)
+9. [Keyboard Shortcuts & Touch Gestures](#9-keyboard-shortcuts--touch-gestures)
+10. [Architecture, Module Map & Project Structure](#10-architecture-module-map--project-structure)
+11. [Quick Start, Scripts & Local HTTPS Mobile Testing](#11-quick-start-scripts--local-https-mobile-testing)
+12. [Configuration & Customization](#12-configuration--customization)
+13. [Audio, Haptics & Snapshot Export](#13-audio-haptics--snapshot-export)
+14. [Performance Engineering & Troubleshooting](#14-performance-engineering--troubleshooting)
+15. [Author & Contact](#15-author--contact)
+16. [License](#16-license)
 
 ---
 
@@ -114,7 +115,90 @@ All 10 engineering reference renders are stored locally under `./public/assets/g
 
 ---
 
-## 3. Mechanical Bill of Blades & Coupled Physics
+## 3. Live App Captures, Visual Modes & Engineering Evolution
+
+All 9 live captures, concept targets, hangar reference photos, and QA iteration snapshots stored under `./public/assets/aistudio/` document how the rendering pipeline, visual modes, and telemetry HUD evolved from early prototype to production.
+
+### Quick Visual Index
+
+| | | |
+| :---: | :---: | :---: |
+| [![Hybrid Metal Cutaway Studio](./public/assets/aistudio/image_19cc4982.png)](#a1--hybrid-metal-cutaway-live-studio-capture) | [![Thermal FLIR / CFD Solid Mode](./public/assets/aistudio/image_52e5a8aa.png)](#a2--flir--cfd-solid-thermal-mode-with-live-controls) | [![Pure Hologram Cutaway Mode](./public/assets/aistudio/image_7ddd459e.png)](#a3--hologram-cutaway-mode-with-parameter-controls) |
+| **A1 · Hybrid Metal Cutaway** | **A2 · Thermal FLIR / CFD** | **A3 · Hologram Mode** |
+| [![Exploring State AR Thumb Bar](./public/assets/aistudio/image_df0c1b0d.png)](#a4--exploring-state--compact-ar-thumb-bar-hud) | [![Concept Design Target Render](./public/assets/aistudio/image_f2c26bbd.png)](#a5--target-concept-render-dark-lab-studio) | [![Real-World Fan Blade Reference](./public/assets/aistudio/image_1d1c7b13.png)](#a6--real-world-wide-chord-fan-blade-hangar-reference) |
+| **A4 · AR Thumb Bar HUD** | **A5 · Concept Design Target** | **A6 · Hangar Reference** |
+| [![Early Wireframe Prototype](./public/assets/aistudio/image_8fc3887f.png)](#a7--early-wireframe-hologram-prototype-historical) | [![Legacy Additive Thermal](./public/assets/aistudio/image_de9fbd8c.png)](#a8--legacy-additive-thermal-view-historical-before-rewrite) | [![Parameter Sync Diagnostic](./public/assets/aistudio/image_71b661c1.png)](#a9--thermal--hologram-sync-diagnostic-capture-historical-qa) |
+| **A7 · Wireframe Prototype** | **A8 · Legacy Additive Thermal** | **A9 · Sync QA Capture** |
+
+---
+
+### A1 · Hybrid Metal Cutaway (Live Studio Capture)
+![Hybrid Metal Cutaway Live Studio Capture](./public/assets/aistudio/image_19cc4982.png)
+- **File:** `public/assets/aistudio/image_19cc4982.png`
+- **Visual Mode:** `Hybrid` (100% Metal cutaway paired with subtle cyan holographic edge traces).
+- **Telemetry Snapshot:** `14,116 RPM` (`N1: 96.6%`, `VIB: 0.13 mm/s`, `BEARING T: 71°C`), `643 °C` (`TIT: 1347 K`, `FUEL FLOW: 1.85 kg/s`, `PRESS: 3.1 MPa`, `NOx: LOW`), `95.4%` Energy Efficiency (`PR: 32.4:1`, `MASS FLOW: 482 kg/s`), Maintenance `In 14d`.
+- **Technical Details:** Demonstrates the machined double-walled gunmetal acoustic nacelle (`#141923`), brushed titanium rotor/stator stages, tightly scoped orange combustor point light (`distance: 0.11`, `decay: 2.8`), finned lower accessory gearbox, recessed electric-cyan optical emitter pedestal (`#00E5FF`), matte obsidian desk with drafting grid, and four frosted glassmorphism telemetry cards anchored via dynamic SVG elbow leaders.
+
+### A2 · FLIR / CFD Solid Thermal Mode with Live Controls
+![FLIR CFD Solid Thermal Mode with Live Controls](./public/assets/aistudio/image_52e5a8aa.png)
+- **File:** `public/assets/aistudio/image_52e5a8aa.png`
+- **Visual Mode:** `Thermal` — opaque, depth-buffered FLIR/CFD Brayton-cycle thermography (`THERMAL_SOLID_VERT` / `THERMAL_SOLID_FRAG`) with calibrated top-center colorbar legend (`FLIR / CFD THERMAL SCALE · BRAYTON CYCLE`).
+- **Telemetry & Controls:** Captured at `16,500 RPM` throttle / `732 °C` combustor heat with the **Parameter Controls** drawer open on the right (`Idle`, `Cruise`, `Max`, `Anomaly` presets; `Hologram`, `Hybrid`, `Thermal` mode selector; Throttle, Heat, Exploded View, Rotation, Blend, Beam & Bloom, and Maintenance sliders).
+- **Subsequent Refinements Applied After This Capture:**
+  - Synced the legend's right-hand `Peak TIT` endpoint directly to the card's exact Kelvin formula (`Math.round(980 + heatNorm * 760)`).
+  - Updated the blend slider readout to `Thermal (Solid)` when Thermal mode is active (instead of `0% Metal`).
+  - Clamped telemetry card RPM and temperature directly to slider overrides so there is zero drift or overshoot.
+  - Compacted the Parameter Controls drawer with a slim dark-cyan scrollbar to prevent clipping.
+  - Widened `uThrottle` and `uHeat` dynamic temperature scaling in `THERMAL_SOLID_FRAG` and added `uThermalMode` infrared crimson-orange wake rendering to the exhaust plume.
+
+### A3 · Hologram Cutaway Mode with Parameter Controls
+![Hologram Cutaway Mode with Parameter Controls](./public/assets/aistudio/image_7ddd459e.png)
+- **File:** `public/assets/aistudio/image_7ddd459e.png`
+- **Visual Mode:** `Hologram` — translucent sapphire-cyan Fresnel cutaway shell exposing internal blade disks, combustor arches, and coaxial shaft geometry.
+- **Telemetry & Controls:** Captured at `16,500 RPM` slider / `732 °C` heat (`High Load` status on `ROTOR STAGE 1`, `Stable` on `COMBUSTION CHAMBER`, `Optimal` on `THERMODYNAMICS`, `Active` on `DIAGNOSTICS`).
+- **Subsequent Refinements Applied After This Capture:**
+  - Fixed telemetry card drift/overshoot (shown here as `16,559 RPM` and `730 °C`) by clamping overridden values directly to exact slider inputs (`16,500 RPM` and `732 °C`).
+  - Replaced the bright white-cream exhaust washout with a translucent cyan-amber holographic Mach shock cone (`uHoloPlume`) inside `EXHAUST_PLUME_FRAG`.
+  - Coupled live `uThrottle` into the LiDAR sweep velocity and live `uHeat` into a subtle warm amber combustor core tint inside `HOLO_SHELL_FRAG`, while balancing pure Hologram intensities (`holoShell`, `holoCore`, `holoBlade`, `holoSheath`, `holoWire`, `bloom`).
+
+### A4 · Exploring State & Compact AR Thumb Bar HUD
+![Exploring State AR Thumb Bar HUD](./public/assets/aistudio/image_df0c1b0d.png)
+- **File:** `public/assets/aistudio/image_df0c1b0d.png`
+- **UX State:** `exploring` — active portal mode hiding the landing card and revealing the compact bottom thumb bar (`Relocate`, `Hologram` / visual-mode cycle, `Cards: On`, `Snapshot`, `Phone QR`, `Audio On`, `Exit`).
+- **Technical Details:** Early brightness pass used to calibrate bloom restraint and pedestal light spill (`aoHalo` + `lightSpill`) so WebXR / Live Camera passthrough remains crisp without blowing out the HUD or SVG leader lines. Also showcases the `Open on Phone` handoff button in the top-right corner.
+
+### A5 · Target Concept Render (Dark Lab Studio)
+![Target Concept Render Dark Lab Studio](./public/assets/aistudio/image_f2c26bbd.png)
+- **File:** `public/assets/aistudio/image_f2c26bbd.png`
+- **Purpose:** North-star visual concept defining the Desk Hologram Portal aesthetic — deep obsidian lab desk, precision blueprint ring reticle beneath a brushed aluminum emitter base, cyan Fresnel turbofan cutaway, warm orange annular combustor chamber contrast, and four corner optical-glass telemetry cards (`14,106 RPM`, `644 °C`, `94.6%`, `In 14d`) linked by crisp elbow leader lines.
+
+### A6 · Real-World Wide-Chord Fan Blade Hangar Reference
+![Real-World Wide-Chord Fan Blade Hangar Reference](./public/assets/aistudio/image_1d1c7b13.png)
+- **File:** `public/assets/aistudio/image_1d1c7b13.png`
+- **Purpose:** Real-world turbofan maintenance hangar reference used to model the geometry and material separation of `fan_stage_1` and `intake_cone`: **22 lofted wide-chord S-swept woven carbon-composite fan blades**, bright **Ti-6Al-4V leading-edge erosion sheaths**, interlocking root platforms, glossy obsidian spinner cone with painted white spiral safety swirl, and anodized retainer clip tabs surrounding the spinner rim.
+
+### A7 · Early Wireframe Hologram Prototype *(Historical)*
+![Early Wireframe Hologram Prototype](./public/assets/aistudio/image_8fc3887f.png)
+- **File:** `public/assets/aistudio/image_8fc3887f.png`
+- **Purpose:** Milestone archive of the initial procedural cylinder/ring turbine wireframe before the 1,198-blade `InstancedMesh` architecture, double-walled stepped acoustic nacelle, finned accessory gearbox, and matte desk surface calibration were implemented.
+
+### A8 · Legacy Additive Thermal View *(Historical — Before Rewrite)*
+![Legacy Additive Thermal View](./public/assets/aistudio/image_de9fbd8c.png)
+- **File:** `public/assets/aistudio/image_de9fbd8c.png`
+- **Purpose:** Historical before-state capture documenting two issues that prompted the complete Thermal pipeline rewrite:
+  1. Reusing `AdditiveBlending` + `depthWrite: false` hologram shaders caused severe milky white washout over the core.
+  2. Low desk roughness (`0.44` × texture map) created harsh silver specular glare from the intake fill light.
+- **Resolution:** Replaced with opaque depth-buffered `THERMAL_SOLID` shaders, matte desk PBR settings (`roughness: 0.88`, `metalness: 0.03`, `envMapIntensity: 0.02`), and hidden translucent overlay meshes while in Thermal mode.
+
+### A9 · Thermal → Hologram Sync Diagnostic Capture *(Historical QA)*
+![Thermal Hologram Sync Diagnostic Capture](./public/assets/aistudio/image_71b661c1.png)
+- **File:** `public/assets/aistudio/image_71b661c1.png`
+- **Purpose:** Historical QA capture showing the `Thermal` tab active in the UI while dragging **Throttle / RPM** (`11,650 RPM`) or **Combustor Heat** (`555 °C`) unexpectedly switched the 3D scene back to the cyan **Hologram** mesh.
+- **Root Cause & Fix:** `syncParametersFromSliders()` previously invoked `portal.setHybridBlendTarget()` on every slider event, overwriting `visualLayer` when the blend slider stood at `0`. Fixed by gating blend updates strictly behind `updateBlend = true` on the blend slider's own `input` handler, ensuring all simulation sliders and presets stay locked to the active **Hologram**, **Hybrid**, or **Thermal** tab.
+
+---
+
+## 4. Mechanical Bill of Blades & Coupled Physics
 
 | Sub-Assembly | Named Scene Node | Blade / Hardware Breakdown | Airfoil Count | Spool / Motion |
 | --- | --- | --- | ---: | --- |
@@ -133,21 +217,24 @@ All 10 engineering reference renders are stored locally under `./public/assets/g
 
 ---
 
-## 4. Visual Modes, Shaders & Procedural PBR Pipeline
+## 5. Visual Modes, Shaders & Procedural PBR Pipeline
 
-### Visual Layers (1-Tap Switching)
+### Visual Layers (1-Tap Switching & Independent Slider Lock)
+Non-blend sliders (**Throttle / RPM**, **Combustor Heat**, **Exploded View**, **Turbine Rotation**, **Beam & Bloom**, **Maintenance Cycle**) and presets (**Idle**, **Cruise**, **Max**, **Anomaly**) stay strictly synchronized with your active visual tab and never force an unexpected switch between modes. The bottom thumb bar cycles `Hybrid → Hologram → Thermal → Hybrid`.
+
 - **Hybrid (Default — 100% Metal):** Woven carbon-composite fan blades (`#161D27`), brushed Ti-6Al-4V sheaths (`#D0DCE8`), glossy obsidian spinner dome (`#101620`), steel bearing balls and flange bolts (`#CBD5E1`), cool aerospace front-left fill lighting (`#D8EFFF`), subtle cyan holographic edge traces (`holoAccentWireMat`), and restrained selective bloom (`threshold: 0.95`, `strength: 0.065`).
-- **Hologram:** Translucent sapphire-cyan Fresnel cutaway powered by custom GLSL scanline shaders with pulse sweep and glitch-on-select response.
-- **Thermal:** False-color thermal distribution view highlighting rotor heat buildup and combustor intensity across the cutaway assembly.
+- **Hologram:** Translucent sapphire-cyan Fresnel cutaway powered by custom GLSL scanline shaders with live `uThrottle`-coupled LiDAR sweep speed, `uHeat`-coupled warm amber combustor core tint, balanced shell/wire/bloom levels, and a crisp translucent cyan-amber holographic Mach shock cone (`uHoloPlume`) eliminating white exhaust washout.
+- **Thermal (FLIR / CFD Solid):** Opaque, depth-buffered Brayton-cycle thermography using 7 cloned per-sub-assembly thermal materials (`outerShroud`, `centralShaft`, `intakeCone`, `fanStage1`, `compressor`, `combustor`, `exhaust`), `flirScientificRamp`, extension-free `smoothstep` isotherm contours, 12 azimuthal burner lobes with pulsing burner `#1` anomaly highlight, unexploded axial mapping (`uPartAxialOffset`), infrared exhaust wake (`uThermalMode`), a calibrated live top-center colorbar legend (`#thermal-legend`) matching the card's exact `TIT` in Kelvin, and a `Thermal (Solid)` blend readout.
 
 ### Custom GLSL Shaders (`src/texturesAndShaders.ts`)
 | Shader Pair | Purpose |
 | --- | --- |
-| `HOLO_SHELL_VERT` / `HOLO_SHELL_FRAG` | Translucent Fresnel rim glow, scanlines, reveal clip sweep, and cyan accent highlights |
+| `HOLO_SHELL_VERT` / `HOLO_SHELL_FRAG` | Translucent Fresnel rim glow, scanlines, `uThrottle`-coupled LiDAR sweep, `uHeat` amber core tint, and reveal clip |
+| `THERMAL_SOLID_VERT` / `THERMAL_SOLID_FRAG` | Opaque depth-buffered FLIR/CFD Brayton-cycle thermography with `smoothstep` isotherms, 12 burner lobes, thermal barriers & burner `#1` fault pulsing |
 | `COMBUSTOR_VERT` / `COMBUSTOR_FRAG` | Animated toroidal plasma combustion flames with temperature coupling & burner `#1` anomaly pulsing |
 | `BEAM_VERT` / `BEAM_FRAG` | Vertical volumetric hologram projection cone rising from the emitter pedestal |
 | `APERTURE_VERT` / `APERTURE_FRAG` | Animated concentric emitter pedestal optical rings and inner light aperture |
-| `EXHAUST_PLUME_VERT` / `EXHAUST_PLUME_FRAG` | Exhaust jet plume and pulsing shock-diamond rings scaled by throttle/RPM |
+| `EXHAUST_PLUME_VERT` / `EXHAUST_PLUME_FRAG` | Exhaust jet plume switching cleanly between metal shock diamonds, cyan-amber holographic Mach cone (`uHoloPlume`), and infrared wake (`uThermalMode`) |
 
 ### Procedural Canvas Textures (`createProceduralTextureSet`)
 Generated deterministically on startup (seeded PRNG) with hardware anisotropic filtering — zero external image downloads:
@@ -158,7 +245,7 @@ Generated deterministically on startup (seeded PRNG) with hardware anisotropic f
 
 ---
 
-## 5. Live Simulation Controls & Telemetry System
+## 6. Live Simulation Controls & Telemetry System
 
 ### Operating Regime Presets
 | Preset | RPM | Combustor Temp | Exploded | Beam & Bloom | Maintenance | Special Behavior |
@@ -194,7 +281,7 @@ Generated deterministically on startup (seeded PRNG) with hardware anisotropic f
 
 ---
 
-## 6. Three-Tier Cross-Device Compatibility Matrix
+## 7. Three-Tier Cross-Device Compatibility Matrix
 
 | Tier | Target Platforms & Browsers | Tracking & Rendering Strategy | Fallbacks & Safeguards |
 | --- | --- | --- | --- |
@@ -205,7 +292,7 @@ Generated deterministically on startup (seeded PRNG) with hardware anisotropic f
 
 ---
 
-## 7. 9-State UX Flow & Safety Safeguards
+## 8. 9-State UX Flow & Safety Safeguards
 
 The UI state machine (`AppUXState` in `src/types.ts` & `src/uiAndMedia.ts`) governs every screen transition cleanly:
 
@@ -223,7 +310,7 @@ The UI state machine (`AppUXState` in `src/types.ts` & `src/uiAndMedia.ts`) gove
 
 ---
 
-## 8. Keyboard Shortcuts & Touch Gestures
+## 9. Keyboard Shortcuts & Touch Gestures
 
 ### Desktop Keyboard Shortcuts
 | Key | Action |
@@ -244,7 +331,7 @@ The UI state machine (`AppUXState` in `src/types.ts` & `src/uiAndMedia.ts`) gove
 
 ---
 
-## 9. Architecture, Module Map & Project Structure
+## 10. Architecture, Module Map & Project Structure
 
 ### Runtime Data Flow
 ```text
@@ -255,7 +342,7 @@ src/main.ts (Unified WebXR-compatible setAnimationLoop + clean pagehide disposal
    ├── src/types.ts              Strict TypeScript interfaces, telemetry & state types
    ├── src/config.ts             Central config, defaultVisualMode ('hybrid'), cards & scale caps
    ├── src/capabilityRouter.ts   WebXR, iOS/Android, WebView & software-WebGL detection
-   ├── src/texturesAndShaders.ts Procedural PBR textures & 5 custom GLSL shader pairs
+   ├── src/texturesAndShaders.ts Procedural PBR textures & 6 custom GLSL shader pairs
    ├── src/portalScene.ts        Three.js renderer, IBL, pedestal, 1,198-blade turbine & GLB loader
    ├── src/trackingManager.ts    Tier 1 WebXR, Tier 2 Live Camera, Tier 3 OrbitControls
    ├── src/spatialCards.ts       2D frosted telemetry cards, 1 Hz feed & SVG elbow leaders
@@ -288,7 +375,16 @@ src/main.ts (Unified WebXR-compatible setAnimationLoop + clean pagehide disposal
 │   │   │   ├── 08_metal_bearing_shaft.jpg
 │   │   │   ├── 09_metal_gearbox_hydraulics.jpg
 │   │   │   └── 10_metal_blueprint_hud.jpg
-│   │   └── aistudio/                 # Supplementary visual assets
+│   │   └── aistudio/                 # 9 live captures, concepts, hangar ref & QA history
+│   │       ├── image_19cc4982.png    # Hybrid Metal Cutaway live capture
+│   │       ├── image_52e5a8aa.png    # FLIR/CFD Thermal solid mode + Controls
+│   │       ├── image_7ddd459e.png    # Hologram cutaway mode + Controls
+│   │       ├── image_df0c1b0d.png    # Exploring state AR thumb bar HUD
+│   │       ├── image_f2c26bbd.png    # Concept design target render
+│   │       ├── image_1d1c7b13.png    # Real-world fan blade hangar reference
+│   │       ├── image_8fc3887f.png    # Early wireframe prototype (historical)
+│   │       ├── image_de9fbd8c.png    # Legacy additive Thermal (historical)
+│   │       └── image_71b661c1.png    # Sync diagnostic QA capture (historical)
 │   └── decoders/                     # Local Draco & Basis/KTX2 WASM decoders (zero CDN)
 │       ├── basis_transcoder.js / .wasm
 │       ├── draco_decoder.js / .wasm
@@ -312,7 +408,7 @@ src/main.ts (Unified WebXR-compatible setAnimationLoop + clean pagehide disposal
 
 ---
 
-## 10. Quick Start, Scripts & Local HTTPS Mobile Testing
+## 11. Quick Start, Scripts & Local HTTPS Mobile Testing
 
 ### Prerequisites
 - **Node.js** 18+ (tested on Node.js 22)
@@ -353,7 +449,7 @@ npm run build       # Production bundle output to dist/
 
 ---
 
-## 11. Configuration & Customization
+## 12. Configuration & Customization
 
 ### Environment Variables (`.env.example`)
 ```env
@@ -371,7 +467,7 @@ Set `VITE_TELEMETRY_URL` to any CORS-enabled JSON endpoint returning telemetry r
 
 ---
 
-## 12. Audio, Haptics & Snapshot Export
+## 13. Audio, Haptics & Snapshot Export
 
 - **Procedural Web Audio (`src/audioAndHaptics.ts`):** Zero `.mp3`/`.wav` assets. Synthesizes `playPortalOpen()`, `playCardClick()`, and `playRelocateSweep()` using oscillators and exponential ramps. `AudioContext` is unlocked strictly inside user click/tap handlers for iOS Safari compliance, and mute preference persists via `localStorage` (`portal_muted`).
 - **Guarded Haptics:** Calls `navigator.vibrate?.(ms)` inside safe `try/catch` guards on supported mobile devices.
@@ -380,7 +476,7 @@ Set `VITE_TELEMETRY_URL` to any CORS-enabled JSON endpoint returning telemetry r
 
 ---
 
-## 13. Performance Engineering & Troubleshooting
+## 14. Performance Engineering & Troubleshooting
 
 - **Zero Glare Blowout in Metal View:** `combustorLight` is parented inside `combustion_chamber` with tight attenuation (`distance: 0.11`, `decay: 2.8`), `amberSpill` stays strictly beneath the cyan emitter pedestal rings, and `UnrealBloomPass` runs at `threshold: 0.95` / `strength: 0.065` in Metal mode (disabled automatically during AR passthrough for crisp alpha and mobile battery efficiency).
 - **Zero Mesh Gaps or Winding Issues:** Core flow splitter and double-walled convergent exhaust nozzle share clean `+X` lathe orientation, radial exhaust struts and combustor fuel stems align with exact right-handed `rotateX` phase math, and the 16 beveled chevron petals use `InstancedMesh` so geometries never mix indexed/non-indexed buffers.
@@ -390,7 +486,7 @@ Set `VITE_TELEMETRY_URL` to any CORS-enabled JSON endpoint returning telemetry r
 
 ---
 
-## 14. Author & Contact
+## 15. Author & Contact
 
 Developed and maintained by **Md Shabbir Mia**.
 
@@ -402,6 +498,6 @@ For questions, collaborations, aerospace visualization inquiries, or bug reports
 
 ---
 
-## 15. License
+## 16. License
 
 This project is licensed under the **Boost Software License 1.0 (BSL-1.0)** — see the [`LICENSE`](./LICENSE) file for full details.

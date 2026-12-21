@@ -832,6 +832,7 @@ export class PortalScene {
         uThrottle: { value: this.rpmNorm },
         uHeat: { value: this.thermalNorm },
         uThermalMode: { value: 0 },
+        uHoloPlume: { value: 0 },
       },
       vertexShader: EXHAUST_PLUME_VERT,
       fragmentShader: EXHAUST_PLUME_FRAG,
@@ -848,6 +849,7 @@ export class PortalScene {
         uThrottle: { value: this.rpmNorm },
         uHeat: { value: Math.min(1, this.thermalNorm + 0.2) },
         uThermalMode: { value: 0 },
+        uHoloPlume: { value: 0 },
       },
       vertexShader: EXHAUST_PLUME_VERT,
       fragmentShader: EXHAUST_PLUME_FRAG,
@@ -2683,40 +2685,44 @@ export class PortalScene {
       tm.uniforms.uDim.value = dim;
     }
 
+    const isPureHolo = !isThermal && hybridAmount < 0.15;
     this.holoShellMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.44, 0.14, hybridAmount) * dim;
+      THREE.MathUtils.lerp(0.42, 0.14, hybridAmount) * dim;
     this.holoShellMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoCoreMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.38, 0.16, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(0.34, 0.16, hybridAmount) * dim * rpmGlow;
     this.holoCoreMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoBladeMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.36, 0.14, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(0.34, 0.14, hybridAmount) * dim * rpmGlow;
     this.holoBladeMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoSheathMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(0.64, 0.2, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(0.46, 0.2, hybridAmount) * dim * rpmGlow;
     this.holoSheathMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoWireMat.opacity = isThermal
       ? 0.025 * dim
-      : THREE.MathUtils.lerp(0.16, 0.06, hybridAmount) * dim;
+      : THREE.MathUtils.lerp(0.12, 0.06, hybridAmount) * dim;
     this.holoAccentWireMat.opacity = isThermal
       ? 0.06 * dim
-      : THREE.MathUtils.lerp(0.34, 0.14, hybridAmount) * dim;
+      : THREE.MathUtils.lerp(0.22, 0.14, hybridAmount) * dim;
     this.combustorMat.uniforms.uIntensity.value = isThermal
       ? 0.16 * dim * heatBoost
-      : THREE.MathUtils.lerp(0.96, 0.88, hybridAmount) * dim * heatBoost;
+      : THREE.MathUtils.lerp(0.56, 0.88, hybridAmount) * dim * heatBoost;
     this.combustorMat.uniforms.uHeat.value = this.thermalAnomaly ? 1.0 : this.thermalNorm;
     this.combustorLight.intensity = (isThermal ? 0.04 : 0.10 + this.thermalNorm * 0.18) * dim;
+    const holoPlumeFlag = isPureHolo ? 1.0 - Math.min(1, hybridAmount / 0.15) : 0.0;
     this.exhaustPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
     this.exhaustPlumeMat.uniforms.uHeat.value = this.thermalNorm;
     this.exhaustPlumeMat.uniforms.uThermalMode.value = thermalFlag;
+    this.exhaustPlumeMat.uniforms.uHoloPlume.value = holoPlumeFlag;
     this.exhaustInnerPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
     this.exhaustInnerPlumeMat.uniforms.uHeat.value = Math.min(1, this.thermalNorm + 0.18);
     this.exhaustInnerPlumeMat.uniforms.uThermalMode.value = thermalFlag;
-    this.exhaustSmokeMat.opacity = (0.04 + this.rpmNorm * 0.11 + this.thermalNorm * 0.05) * dim * (isThermal ? 0.45 : 1.0);
+    this.exhaustInnerPlumeMat.uniforms.uHoloPlume.value = holoPlumeFlag;
+    this.exhaustSmokeMat.opacity = (0.04 + this.rpmNorm * 0.11 + this.thermalNorm * 0.05) * dim * (isThermal ? 0.45 : isPureHolo ? 0.55 : 1.0);
     if (this.bloomPass) {
       this.bloomPass.strength = isThermal
         ? 0.045 * this.beamIntensity * dim
-        : THREE.MathUtils.lerp(0.15, 0.065, hybridAmount) * this.beamIntensity * dim;
+        : THREE.MathUtils.lerp(0.11, 0.065, hybridAmount) * this.beamIntensity * dim;
     }
 
     // Swap solid meshes cleanly between PBR Metal and opaque FLIR/CFD Thermal material

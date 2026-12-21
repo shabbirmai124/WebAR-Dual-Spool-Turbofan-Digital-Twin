@@ -420,13 +420,15 @@ export const HOLO_SHELL_FRAG = /* glsl */ `
 
     float scan = 0.89 + 0.11 * sin(vWorldPos.y * 170.0 - uTime * uDrift * 2.8);
     float microScan = 0.94 + 0.06 * sin(vWorldPos.y * 620.0 - uTime * uDrift * 2.0);
-    // Travelling holographic LiDAR sweep plane racing front-to-back along engine axis
-    float sweepPos = mix(-0.16, 0.18, fract(uTime * uDrift * 0.28));
-    float sweep = exp(-pow((x - sweepPos) * 38.0, 2.0)) * 0.60;
+    // Travelling holographic LiDAR sweep plane racing front-to-back along engine axis (speeds up with RPM!)
+    float sweepPos = mix(-0.16, 0.18, fract(uTime * uDrift * (0.20 + uThrottle * 0.24)));
+    float sweep = exp(-pow((x - sweepPos) * 38.0, 2.0)) * 0.56;
 
-    // --- Standard Hologram Mode ---
-    vec3 holoCol = mix(uColorCore, uColorEdge, fresnel) + vec3(0.45, 0.96, 1.0) * sweep * 0.72;
-    float holoAlpha = mix(0.055, 0.78, fresnel) * scan * microScan * uOpacity + sweep * 0.22 * uOpacity;
+    // --- Standard Hologram Mode (live-coupled to RPM & Combustor Heat!) ---
+    float holoCombGlow = exp(-pow((x - 0.043) / 0.026, 2.0)) * (0.18 + uHeat * 0.48) * exp(-rad * 12.0);
+    vec3 holoCol = mix(uColorCore, uColorEdge, fresnel) + vec3(0.42, 0.94, 1.0) * sweep * 0.65;
+    holoCol = mix(holoCol, vec3(1.0, 0.62, 0.18), clamp(holoCombGlow * 0.52, 0.0, 0.45));
+    float holoAlpha = mix(0.048, 0.72, fresnel) * scan * microScan * uOpacity + sweep * 0.18 * uOpacity;
 
     // --- Real-Time FLIR / CFD Thermographic Physics Mode ---
     // Physically meaningful axial temperature T(x):
@@ -541,16 +543,16 @@ export const THERMAL_SOLID_FRAG = /* glsl */ `
     float intakeBase = 0.04 + uThrottle * 0.045;
     float spinnerHub = smoothstep(0.034, 0.008, r) * (1.0 - smoothstep(-0.08, -0.02, x)) * 0.06;
 
-    // 2. LP Booster & Bypass OGV channel vs 6-stage HP Axial Compressor
-    float lpBoost = smoothstep(-0.072, -0.032, x) * (0.12 + uThrottle * 0.06);
-    float hpComp = smoothstep(-0.034, 0.022, x) * (0.28 + uThrottle * 0.11);
+    // 2. LP Booster & Bypass OGV channel vs 6-stage HP Axial Compressor (strong live RPM swing!)
+    float lpBoost = smoothstep(-0.072, -0.032, x) * (0.08 + uThrottle * 0.12);
+    float hpComp = smoothstep(-0.034, 0.022, x) * (0.18 + uThrottle * 0.22);
     float stageSteps = sin((x + 0.034) * 520.0) * 0.028 *
       smoothstep(-0.042, -0.026, x) * (1.0 - smoothstep(0.015, 0.028, x));
 
-    // 3. 12-Burner Annular Combustor peak tightly localized inside swirl-cup zone
+    // 3. 12-Burner Annular Combustor peak tightly localized inside swirl-cup zone (strong live Heat swing!)
     float burnerLobes = 0.5 + 0.5 * cos(theta * 12.0 + 0.18);
     float combWindow = exp(-pow((x - 0.043) / 0.019, 2.0));
-    float combCore = combWindow * (0.28 + uHeat * 0.24) * (0.78 + burnerLobes * 0.26);
+    float combCore = combWindow * (0.16 + uHeat * 0.36) * (0.78 + burnerLobes * 0.26);
 
     // Radial core-to-bypass thermal gradient (hot inner core, cool bypass outer duct)
     float radialCore = exp(-pow(max(0.0, r - 0.024) / 0.028, 1.55));
@@ -823,6 +825,7 @@ export const EXHAUST_PLUME_FRAG = /* glsl */ `
   uniform float uThrottle;
   uniform float uHeat;
   uniform float uThermalMode;
+  uniform float uHoloPlume;
   varying vec2 vUv;
   varying vec3 vNormalView;
   varying vec3 vViewPos;
@@ -858,6 +861,12 @@ export const EXHAUST_PLUME_FRAG = /* glsl */ `
     baseCol = mix(baseCol, shockBlue, diamonds * 0.62 * smoothstep(0.45, 1.0, uThrottle));
     baseCol = mix(baseCol, whiteCore, (1.0 - smoothstep(0.0, 0.28, t)) * coreAlign * (0.45 + uHeat * 0.50) + diamonds * 0.55);
 
+    // In Hologram mode, keep the exhaust cone crisp electric cyan-amber plasma so it never washes out cyan chevrons!
+    vec3 holoPlumeCol = mix(vec3(0.08, 0.78, 1.0), vec3(1.0, 0.52, 0.12), smoothstep(0.02, 0.42, uHeat) * 0.72);
+    holoPlumeCol = mix(holoPlumeCol, vec3(0.04, 0.32, 0.62), smoothstep(0.35, 0.95, t));
+    holoPlumeCol += vec3(0.62, 0.96, 1.0) * diamonds * 0.55;
+    baseCol = mix(baseCol, holoPlumeCol, uHoloPlume);
+
     // In Thermal FLIR mode, swap to rich translucent infrared crimson-orange wake so tailcone & chevrons NEVER bleach white!
     vec3 irCore = vec3(1.00, 0.46, 0.06);
     vec3 irMid = vec3(0.84, 0.14, 0.04);
@@ -867,8 +876,11 @@ export const EXHAUST_PLUME_FRAG = /* glsl */ `
     irCol += vec3(1.0, 0.72, 0.16) * diamonds * 0.45;
     baseCol = mix(baseCol, irCol, uThermalMode);
 
-    float strength = (0.16 + uThrottle * 0.54 + uHeat * 0.24) * mix(1.0, 0.50, uThermalMode);
+    float modeScale = mix(1.0, 0.54, uHoloPlume);
+    modeScale = mix(modeScale, 0.50, uThermalMode);
+    float strength = (0.16 + uThrottle * 0.54 + uHeat * 0.24) * modeScale;
     float alpha = (axialEnv * coreAlign * noiseMod + diamonds * 0.36) * strength;
-    gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, mix(0.82, 0.42, uThermalMode)));
+    float maxAlpha = mix(mix(0.82, 0.44, uHoloPlume), 0.42, uThermalMode);
+    gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, maxAlpha));
   }
 `;

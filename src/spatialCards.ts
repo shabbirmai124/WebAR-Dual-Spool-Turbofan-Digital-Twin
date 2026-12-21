@@ -461,13 +461,19 @@ export class SpatialCards {
   }
 
   private computeReading(t: number): TelemetryReading {
-    const baseRpm = this.overrideRpm ?? 14106;
-    const rpm = Math.round(baseRpm + Math.sin(t * 0.45) * 95 + Math.cos(t * 0.92) * 35);
+    const rawRpm =
+      this.overrideRpm !== null
+        ? Math.round(this.overrideRpm)
+        : Math.round(14106 + Math.sin(t * 0.45) * 95 + Math.cos(t * 0.92) * 35);
+    const rpm = THREE.MathUtils.clamp(rawRpm, 8000, 16500);
     const rpmNorm = THREE.MathUtils.clamp((rpm - 8000) / 8500, 0, 1);
 
     const coupledTemp = 422 + rpmNorm * 310;
-    const baseTemp = this.overrideThermal ?? coupledTemp;
-    const thermal = Math.round(baseTemp + Math.sin(t * 0.35 + 1.1) * 4);
+    const rawTemp =
+      this.overrideThermal !== null
+        ? Math.round(this.overrideThermal)
+        : Math.round(coupledTemp + Math.sin(t * 0.35 + 1.1) * 4);
+    const thermal = THREE.MathUtils.clamp(rawTemp, 450, 850);
     const heatNorm = THREE.MathUtils.clamp((thermal - 450) / 400, 0, 1);
 
     const maint = this.overrideMaintDays ?? 14;
