@@ -167,6 +167,12 @@ export class UIAndMediaController {
   private readonly galleryTitle: HTMLElement;
   private readonly galleryCaption: HTMLElement;
   private readonly galleryThumbs: HTMLElement;
+  private readonly thermalLegend: HTMLElement;
+  private readonly tlAnomalyTag: HTMLElement;
+  private readonly tlT1: HTMLElement;
+  private readonly tlT2: HTMLElement;
+  private readonly tlT3: HTMLElement;
+  private readonly tlT4: HTMLElement;
   private galleryIndex = 0;
 
   private cleanupFns: Array<() => void> = [];
@@ -223,6 +229,12 @@ export class UIAndMediaController {
     this.galleryTitle = get('gallery-title');
     this.galleryCaption = get('gallery-caption');
     this.galleryThumbs = get('gallery-thumbs');
+    this.thermalLegend = get('thermal-legend');
+    this.tlAnomalyTag = get('tl-anomaly-tag');
+    this.tlT1 = get('tl-t1');
+    this.tlT2 = get('tl-t2');
+    this.tlT3 = get('tl-t3');
+    this.tlT4 = get('tl-t4');
 
     this.buildGalleryThumbs();
 
@@ -364,12 +376,14 @@ export class UIAndMediaController {
 
     this.on(this.btnModeToggle, 'click', () => {
       this.audio.unlock();
-      const next: VisualMode = this.portal.getVisualMode() === 'hybrid' ? 'holo' : 'hybrid';
-      this.portal.setVisualMode(next);
-      this.syncModeButton(next);
+      const curLayer = this.portal.getVisualLayer();
+      const nextLayer = curLayer === 'hybrid' ? 'holo' : curLayer === 'holo' ? 'thermal' : 'hybrid';
+      this.portal.setVisualLayer(nextLayer);
+      this.syncLayerButtons(nextLayer);
+      this.syncModeButton(this.portal.getVisualMode());
       this.audio.playCardClick();
       triggerHaptic(12);
-      trackEvent('visual_mode_changed', { mode: next });
+      trackEvent('visual_mode_changed', { mode: nextLayer });
     });
 
     this.on(this.btnCardsToggle, 'click', () => {
@@ -681,6 +695,26 @@ export class UIAndMediaController {
     this.controlsPanel
       .querySelectorAll<HTMLButtonElement>('.ctrl-layer')
       .forEach((b) => b.classList.toggle('is-active', b.dataset.layer === layer));
+    this.thermalLegend.hidden = layer !== 'thermal';
+    this.updateThermalLegend();
+  }
+
+  private updateThermalLegend(): void {
+    const rpm = Number(this.ctrlRpm.value);
+    const rpmNorm = (rpm - 8000) / 8500;
+    const temp = Number(this.ctrlTemp.value);
+    const booster = Math.round(115 + rpmNorm * 85);
+    const hpComp = Math.round(320 + rpmNorm * 240);
+    const turbine = Math.round(temp * 1.18 + 120);
+    const peakTitK = Math.round(temp + 273 + 435);
+    this.tlT1.textContent = `${booster}°C`;
+    this.tlT2.textContent = `${hpComp}°C`;
+    this.tlT3.textContent = `${turbine}°C`;
+    this.tlT4.textContent = `${peakTitK.toLocaleString('en-US')} K`;
+    const anomalyActive = this.controlsPanel
+      .querySelector<HTMLButtonElement>('.ctrl-preset[data-preset="anomaly"]')
+      ?.classList.contains('is-active') ?? false;
+    this.tlAnomalyTag.hidden = !anomalyActive;
   }
 
   private syncParametersFromSliders(): void {
@@ -718,6 +752,7 @@ export class UIAndMediaController {
       thermal: this.heatCoupled ? null : temp,
       maintDays: maint,
     });
+    this.updateThermalLegend();
   }
 
   private bindParameterControls(): void {
@@ -981,15 +1016,18 @@ export class UIAndMediaController {
   }
 
   private syncModeButton(mode: VisualMode): void {
-    const isHolo = mode === 'holo';
-    this.btnModeToggle.textContent = isHolo ? 'Hologram' : 'Hybrid';
-    this.btnModeToggle.setAttribute('aria-pressed', String(isHolo));
+    const layer = this.portal.getVisualLayer();
+    const isHolo = mode === 'holo' && layer !== 'thermal';
+    this.btnModeToggle.textContent = layer === 'thermal' ? 'Thermal' : isHolo ? 'Hologram' : 'Hybrid';
+    this.btnModeToggle.setAttribute('aria-pressed', String(layer !== 'hybrid'));
     const blendPct = Math.round(this.portal.getHybridBlendTarget() * 100);
     if (this.ctrlBlend && Math.abs(Number(this.ctrlBlend.value) - blendPct) > 2) {
       this.ctrlBlend.value = String(blendPct);
       const lbl = document.getElementById('ctrl-blend-val');
       if (lbl) lbl.textContent = `${blendPct}% Metal`;
     }
+    this.thermalLegend.hidden = layer !== 'thermal';
+    if (layer === 'thermal') this.updateThermalLegend();
   }
 
   private syncMuteButton(): void {

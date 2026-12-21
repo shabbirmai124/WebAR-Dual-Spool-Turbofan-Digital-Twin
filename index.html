@@ -85,6 +85,28 @@
         <button id="btn-place-portal" type="button" class="btn-cyan btn-sm" hidden>Place Portal</button>
       </div>
 
+      <!-- Live calibrated FLIR / CFD Thermal Scale Legend (shown only in Thermal view) -->
+      <aside
+        id="thermal-legend"
+        class="thermal-legend"
+        data-ui-interactive
+        aria-label="FLIR thermal temperature scale"
+        hidden
+      >
+        <div class="tl-head">
+          <span class="tl-title">FLIR / CFD THERMAL SCALE · BRAYTON CYCLE</span>
+          <span id="tl-anomaly-tag" class="tl-anomaly" hidden>BURNER #1 FAULT</span>
+        </div>
+        <div class="tl-bar" aria-hidden="true"></div>
+        <div class="tl-ticks">
+          <span><strong id="tl-t0">15°C</strong><small>Intake</small></span>
+          <span><strong id="tl-t1">170°C</strong><small>Booster</small></span>
+          <span><strong id="tl-t2">490°C</strong><small>HP Comp</small></span>
+          <span><strong id="tl-t3">880°C</strong><small>Turbine</small></span>
+          <span><strong id="tl-t4">1,350 K</strong><small>Peak TIT</small></span>
+        </div>
+      </aside>
+
       <!-- State 6: Compact Bottom Thumb Bar (Active Exploration) -->
       <nav id="thumb-bar" class="thumb-bar" data-ui-interactive aria-label="Portal controls" hidden>
         <button id="btn-relocate" type="button" class="tb-btn">Relocate</button>

@@ -20,6 +20,8 @@ import {
   EXHAUST_PLUME_VERT,
   HOLO_SHELL_FRAG,
   HOLO_SHELL_VERT,
+  THERMAL_SOLID_FRAG,
+  THERMAL_SOLID_VERT,
   createProceduralTextureSet,
   type ProceduralTextureSet,
 } from './texturesAndShaders.ts';
@@ -37,6 +39,9 @@ const _scale = new THREE.Vector3();
 const _box3 = new THREE.Box3();
 const _size = new THREE.Vector3();
 const _center = new THREE.Vector3();
+const _axisVec = new THREE.Vector3();
+const _upVec = new THREE.Vector3();
+const _rightVec = new THREE.Vector3();
 
 /**
  * Shared S-sweep centerline curve matching iconic wide-chord GEnx / GE90 composite fan blades.
@@ -360,7 +365,16 @@ export class PortalScene {
   private readonly solidSwirlParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
   private readonly solidRetainerParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
   private readonly solidSteelParts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  private readonly solidOriginalMats = new Map<THREE.Mesh | THREE.InstancedMesh, THREE.Material>();
+  private readonly solidThermalMats = new Map<
+    THREE.Mesh | THREE.InstancedMesh,
+    THREE.ShaderMaterial
+  >();
+  private readonly thermalPartMats: Record<string, THREE.ShaderMaterial> = {};
+  private readonly thermalMatList: THREE.ShaderMaterial[] = [];
+  private thermalMatsApplied = false;
   private readonly holoFadeInstanced: Array<THREE.Object3D> = [];
+  private readonly holoFadeMeshes: Array<THREE.Mesh> = [];
   private readonly subsystemGroups: Record<CardId, THREE.Group>;
 
   // Spinning rotor meshes (dual-spool coaxial!)
@@ -671,6 +685,44 @@ export class PortalScene {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+
+    // Opaque hardware depth-buffered scientific FLIR / CFD thermography materials (one per sub-assembly so Exploded View stays 100% calibrated!)
+    const makeThermalSolidMat = (isCasing: boolean, isBlade: boolean) => {
+      const m = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uDrift: { value: this.prefersReducedMotion ? 0 : 1 },
+          uGlitch: { value: 0 },
+          uHeat: { value: this.thermalNorm },
+          uThrottle: { value: this.rpmNorm },
+          uAnomaly: { value: 0 },
+          uIsCasing: { value: isCasing ? 1.0 : 0.0 },
+          uIsBlade: { value: isBlade ? 1.0 : 0.0 },
+          uDim: { value: 1.0 },
+          uPartAxialOffset: { value: 0.0 },
+          uTurbineOrigin: { value: new THREE.Vector3(0, 0.142, 0) },
+          uTurbineAxis: { value: new THREE.Vector3(1, 0, 0) },
+          uTurbineUp: { value: new THREE.Vector3(0, 1, 0) },
+          uTurbineRight: { value: new THREE.Vector3(0, 0, 1) },
+          uTurbineScale: { value: 1.0 },
+        },
+        vertexShader: THERMAL_SOLID_VERT,
+        fragmentShader: THERMAL_SOLID_FRAG,
+        transparent: false,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+      });
+      this.thermalMatList.push(m);
+      this.track(undefined, m);
+      return m;
+    };
+    this.thermalPartMats.outerShroud = makeThermalSolidMat(true, false);
+    this.thermalPartMats.centralShaft = makeThermalSolidMat(false, false);
+    this.thermalPartMats.intakeCone = makeThermalSolidMat(false, false);
+    this.thermalPartMats.fanStage1 = makeThermalSolidMat(false, true);
+    this.thermalPartMats.compressor = makeThermalSolidMat(false, true);
+    this.thermalPartMats.combustor = makeThermalSolidMat(false, false);
+    this.thermalPartMats.exhaust = makeThermalSolidMat(false, false);
 
     this.hybridMetalMat = new THREE.MeshPhysicalMaterial({
       color: 0x5c7088,
@@ -1014,9 +1066,9 @@ export class PortalScene {
       color: 0xffffff,
       map: this.textures.deskAlbedo,
       roughnessMap: this.textures.deskRoughness,
-      roughness: 0.44,
-      metalness: 0.12,
-      envMapIntensity: 0.05,
+      roughness: 0.88,
+      metalness: 0.03,
+      envMapIntensity: 0.02,
     });
     const desk = new THREE.Mesh(deskGeo, deskMat);
     desk.receiveShadow = true;
@@ -1388,6 +1440,21 @@ export class PortalScene {
       mesh.computeBoundingSphere();
     };
 
+    const pickThermalMat = (node: THREE.Object3D): THREE.ShaderMaterial => {
+      let cur: THREE.Object3D | null = node;
+      while (cur) {
+        if (cur === this.outerShroudGroup) return this.thermalPartMats.outerShroud;
+        if (cur === this.intakeConeGroup) return this.thermalPartMats.intakeCone;
+        if (cur === this.fanStage1Group) return this.thermalPartMats.fanStage1;
+        if (cur === this.compressorGroup) return this.thermalPartMats.compressor;
+        if (cur === this.combustorGroup) return this.thermalPartMats.combustor;
+        if (cur === this.exhaustGroup) return this.thermalPartMats.exhaust;
+        if (cur === this.centralShaftGroup) return this.thermalPartMats.centralShaft;
+        cur = cur.parent;
+      }
+      return this.thermalPartMats.centralShaft;
+    };
+
     const addPart = (
       parent: THREE.Group,
       geo: THREE.BufferGeometry,
@@ -1408,6 +1475,7 @@ export class PortalScene {
       const m = new THREE.Mesh(geo, mat);
       m.renderOrder = tier === 'core' ? 2 : tier === 'sheath' ? 4 : 3;
       parent.add(m);
+      this.holoFadeMeshes.push(m);
       this.track(geo);
 
       if (edgeAngle > 0) {
@@ -1428,6 +1496,8 @@ export class PortalScene {
       solid.receiveShadow = true;
       parent.add(solid);
       solidList.push(solid);
+      this.solidOriginalMats.set(solid, solidMat);
+      this.solidThermalMats.set(solid, pickThermalMat(parent));
     };
 
     const addInstancedBladeRow = (
@@ -1458,6 +1528,8 @@ export class PortalScene {
       populateRadial(metal, count, offsetAngle);
       row.add(metal);
       solidBucket.push(metal);
+      this.solidOriginalMats.set(metal, solidMat);
+      this.solidThermalMats.set(metal, pickThermalMat(parent));
 
       parent.add(row);
       this.track(geo);
@@ -2593,48 +2665,72 @@ export class PortalScene {
     }
 
     if (isThermal) {
-      this.holoWireMat.color.setHex(0xff9b38);
-      this.holoAccentWireMat.color.setHex(0xffe082);
+      this.holoWireMat.color.setHex(0xffa438);
+      this.holoAccentWireMat.color.setHex(0xffdf82);
     } else {
       this.holoWireMat.color.setHex(0x0ec6e8);
       this.holoAccentWireMat.color.setHex(0x6ce8ff);
     }
 
+    // Update calibrated opaque FLIR/CFD thermal uniforms
+    for (const tm of this.thermalMatList) {
+      tm.uniforms.uHeat.value = heatVal;
+      tm.uniforms.uThrottle.value = this.rpmNorm;
+      tm.uniforms.uAnomaly.value = this.thermalAnomaly ? 1.0 : 0.0;
+      tm.uniforms.uGlitch.value = this.glitchPulse;
+      tm.uniforms.uDim.value = dim;
+    }
+
     this.holoShellMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(isThermal ? 0.56 : 0.44, 0.14, hybridAmount) * dim;
+      THREE.MathUtils.lerp(0.44, 0.14, hybridAmount) * dim;
     this.holoShellMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoCoreMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(isThermal ? 0.54 : 0.38, 0.16, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(0.38, 0.16, hybridAmount) * dim * rpmGlow;
     this.holoCoreMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoBladeMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(isThermal ? 0.50 : 0.36, 0.14, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(0.36, 0.14, hybridAmount) * dim * rpmGlow;
     this.holoBladeMat.uniforms.uGlitch.value = this.glitchPulse;
     this.holoSheathMat.uniforms.uOpacity.value =
-      THREE.MathUtils.lerp(isThermal ? 0.68 : 0.64, 0.2, hybridAmount) * dim * rpmGlow;
+      THREE.MathUtils.lerp(0.64, 0.2, hybridAmount) * dim * rpmGlow;
     this.holoSheathMat.uniforms.uGlitch.value = this.glitchPulse;
-    this.holoWireMat.opacity = THREE.MathUtils.lerp(isThermal ? 0.12 : 0.16, 0.06, hybridAmount) * dim;
-    this.holoAccentWireMat.opacity = THREE.MathUtils.lerp(isThermal ? 0.26 : 0.34, 0.14, hybridAmount) * dim;
-    this.combustorMat.uniforms.uIntensity.value =
-      THREE.MathUtils.lerp(isThermal ? 1.15 : 0.96, 0.88, hybridAmount) * dim * heatBoost;
+    this.holoWireMat.opacity = isThermal
+      ? 0.045 * dim
+      : THREE.MathUtils.lerp(0.16, 0.06, hybridAmount) * dim;
+    this.holoAccentWireMat.opacity = isThermal
+      ? 0.10 * dim
+      : THREE.MathUtils.lerp(0.34, 0.14, hybridAmount) * dim;
+    this.combustorMat.uniforms.uIntensity.value = isThermal
+      ? 0.42 * dim * heatBoost
+      : THREE.MathUtils.lerp(0.96, 0.88, hybridAmount) * dim * heatBoost;
     this.combustorMat.uniforms.uHeat.value = this.thermalAnomaly ? 1.0 : this.thermalNorm;
-    this.combustorLight.intensity = (0.10 + this.thermalNorm * 0.18) * dim;
+    this.combustorLight.intensity = (isThermal ? 0.06 : 0.10 + this.thermalNorm * 0.18) * dim;
     this.exhaustPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
     this.exhaustPlumeMat.uniforms.uHeat.value = this.thermalNorm;
     this.exhaustInnerPlumeMat.uniforms.uThrottle.value = this.rpmNorm;
     this.exhaustInnerPlumeMat.uniforms.uHeat.value = Math.min(1, this.thermalNorm + 0.18);
     this.exhaustSmokeMat.opacity = (0.04 + this.rpmNorm * 0.11 + this.thermalNorm * 0.05) * dim;
     if (this.bloomPass) {
-      this.bloomPass.strength =
-        THREE.MathUtils.lerp(0.15, 0.065, hybridAmount) * this.beamIntensity * dim;
+      this.bloomPass.strength = isThermal
+        ? 0.075 * this.beamIntensity * dim
+        : THREE.MathUtils.lerp(0.15, 0.065, hybridAmount) * this.beamIntensity * dim;
     }
 
-    // Fade hologram blades smoothly out in full Hybrid Metal mode so carbon + titanium shine cleanly
-    const showSolid = hybridAmount > 0.04;
-    const hideHolo = hybridAmount > 0.9;
+    // Swap solid meshes cleanly between PBR Metal and opaque FLIR/CFD Thermal material
+    if (isThermal !== this.thermalMatsApplied) {
+      this.thermalMatsApplied = isThermal;
+      this.solidOriginalMats.forEach((origMat, mesh) => {
+        mesh.material = isThermal ? this.solidThermalMats.get(mesh)! : origMat;
+      });
+    }
+
+    // In Thermal view: hide ALL translucent additive hologram meshes so ZERO milky haze washes out blade edges!
+    const showSolid = isThermal || hybridAmount > 0.04;
+    const hideHolo = isThermal || hybridAmount > 0.9;
     for (const h of this.holoFadeInstanced) h.visible = !hideHolo;
+    for (const hm of this.holoFadeMeshes) hm.visible = !isThermal;
 
     // Switch solid PBR materials to TRUE opaque hardware depth-buffering in full Metal mode (kills ALL blade-flicker & transparency sorting glitches!)
-    const useOpaque = hybridAmount >= 0.96 && dim >= 0.98;
+    const useOpaque = !isThermal && hybridAmount >= 0.96 && dim >= 0.98;
     if (useOpaque !== this.solidMaterialsOpaque) {
       this.solidMaterialsOpaque = useOpaque;
       const solidMats = [
@@ -2660,7 +2756,7 @@ export class PortalScene {
       this.hybridSwirlMat.opacity = 1.0;
       this.hybridRetainerMat.opacity = 1.0;
       this.hybridSteelMat.opacity = 1.0;
-    } else {
+    } else if (!isThermal) {
       this.hybridMetalMat.opacity = hybridAmount * 0.9 * dim;
       this.hybridCarbonBladeMat.opacity = hybridAmount * 0.98 * dim;
       this.hybridTitaniumEdgeMat.opacity = hybridAmount * 0.98 * dim;
@@ -2807,8 +2903,9 @@ export class PortalScene {
         cage.rotation.x += (i === 0 ? lpOmega : hpOmega) * 0.46;
       });
 
-      // Subtle optical blade-tip motion-blur ring scales smoothly with RPM
+      // Subtle optical blade-tip motion-blur ring scales smoothly with RPM (hidden in Thermal for crisp blades)
       if (this.fanBlurRing) {
+        this.fanBlurRing.visible = this.visualLayer !== 'thermal';
         this.fanBlurMat.opacity =
           (0.015 + this.rpmNorm * 0.065) *
           (1 - this.currentHybridBlend * 0.72) *
@@ -2846,14 +2943,33 @@ export class PortalScene {
       }
     }
 
-    // Sync world-space turbine centerline uniforms so FLIR thermal colormap & LiDAR sweep track yaw, zoom & hover accurately
+    // Sync world-space turbine centerline basis uniforms so FLIR thermal colormap & LiDAR sweep track yaw, zoom & exploded view accurately
     this.turbineAssembly.getWorldPosition(_vec3);
     this.turbineAssembly.getWorldQuaternion(_tmpQ);
+    _axisVec.set(1, 0, 0).applyQuaternion(_tmpQ).normalize();
+    _upVec.set(0, 1, 0).applyQuaternion(_tmpQ).normalize();
+    _rightVec.set(0, 0, 1).applyQuaternion(_tmpQ).normalize();
     for (const mat of [this.holoShellMat, this.holoCoreMat, this.holoBladeMat, this.holoSheathMat]) {
       mat.uniforms.uTurbineOrigin.value.copy(_vec3);
-      mat.uniforms.uTurbineAxis.value.set(1, 0, 0).applyQuaternion(_tmpQ).normalize();
+      mat.uniforms.uTurbineAxis.value.copy(_axisVec);
       mat.uniforms.uTurbineScale.value = this.portalRoot.scale.x;
     }
+    for (const tm of this.thermalMatList) {
+      tm.uniforms.uTurbineOrigin.value.copy(_vec3);
+      tm.uniforms.uTurbineAxis.value.copy(_axisVec);
+      tm.uniforms.uTurbineUp.value.copy(_upVec);
+      tm.uniforms.uTurbineRight.value.copy(_rightVec);
+      tm.uniforms.uTurbineScale.value = this.portalRoot.scale.x;
+      tm.uniforms.uTime.value = this.elapsedClock;
+      tm.uniforms.uDrift.value = motion;
+    }
+    this.thermalPartMats.outerShroud.uniforms.uPartAxialOffset.value = 0;
+    this.thermalPartMats.centralShaft.uniforms.uPartAxialOffset.value = 0;
+    this.thermalPartMats.intakeCone.uniforms.uPartAxialOffset.value = this.intakeConeGroup.position.x;
+    this.thermalPartMats.fanStage1.uniforms.uPartAxialOffset.value = this.fanStage1Group.position.x;
+    this.thermalPartMats.compressor.uniforms.uPartAxialOffset.value = this.compressorGroup.position.x;
+    this.thermalPartMats.combustor.uniforms.uPartAxialOffset.value = this.combustorGroup.position.x;
+    this.thermalPartMats.exhaust.uniforms.uPartAxialOffset.value = this.exhaustGroup.position.x;
 
     this.apertureMat.uniforms.uTime.value = this.elapsedClock;
     this.apertureMat.uniforms.uDrift.value = motion;
