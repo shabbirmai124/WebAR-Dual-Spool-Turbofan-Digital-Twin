@@ -38,7 +38,7 @@ async function bootstrap(): Promise<void> {
     onPlaced: () => uiController?.onTrackingPlaced(),
     onTrackingLost: (lost) => uiController?.onTrackingLost(lost),
     onSessionEnded: (reason) => uiController?.onSessionEnded(reason),
-    onCameraDenied: () => uiController?.onCameraDenied(),
+    onCameraDenied: (reason) => uiController?.onCameraDenied(reason),
   });
 
   const cards = new SpatialCards({

@@ -91,7 +91,10 @@ export async function probeCapabilities(): Promise<CapabilityReport> {
     typeof navigator.xr.isSessionSupported === 'function'
   ) {
     try {
-      webXRSupported = await navigator.xr.isSessionSupported('immersive-ar');
+      webXRSupported = await Promise.race([
+        navigator.xr.isSessionSupported('immersive-ar'),
+        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 1500)),
+      ]);
     } catch {
       webXRSupported = false;
     }

@@ -29,12 +29,29 @@ type XRFrameLike = Omit<XRFrame, 'getHitTestResults'> & {
   } | null;
 };
 
+export type CameraDeniedReason =
+  | 'denied'
+  | 'insecure'
+  | 'not-found'
+  | 'in-use'
+  | 'unsupported'
+  | 'error';
+
 export interface TrackingCallbacks {
   onScanningState: () => void;
   onPlaced: () => void;
   onTrackingLost: (lost: boolean) => void;
   onSessionEnded: (reason: 'user' | 'system') => void;
-  onCameraDenied: () => void;
+  onCameraDenied: (reason: CameraDeniedReason) => void;
+}
+
+function classifyCameraError(err: unknown): CameraDeniedReason {
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') return 'denied';
+  if (name === 'SecurityError') return 'insecure';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'not-found';
+  if (name === 'NotReadableError' || name === 'TrackStartError') return 'in-use';
+  return 'error';
 }
 
 export class TrackingManager {
@@ -46,6 +63,7 @@ export class TrackingManager {
   private activeTier: DeliveryTier = 'studio';
   private controls: OrbitControls | null = null;
   private mediaStream: MediaStream | null = null;
+  private cameraTrackEndedHandler: (() => void) | null = null;
 
   // WebXR state
   private xrSession: XRSession | null = null;
@@ -92,6 +110,13 @@ export class TrackingManager {
     return this.videoEl;
   }
 
+  /** Re-attempts playback when resuming from a locked screen or background tab. */
+  public resumeCameraVideo(): void {
+    if (this.activeTier === 'live-camera' && this.mediaStream && this.videoEl.paused) {
+      void this.videoEl.play().catch(() => {});
+    }
+  }
+
   /** Tier 3: Virtual Walnut Desk 3D Studio with OrbitControls. */
   public enterStudio(): void {
     this.stopAll();
@@ -116,6 +141,7 @@ export class TrackingManager {
 
     this.isPlaced = true;
     document.body.classList.remove('is-xr-active', 'is-camera-active');
+    this.videoEl.classList.remove('is-mirrored');
     this.videoEl.hidden = true;
   }
 
@@ -200,24 +226,102 @@ export class TrackingManager {
     }
   };
 
-  /** Tier 2: iOS Safari / non-WebXR Mobile Live Rear-Camera Desk Mode. */
-  public async enterLiveCamera(): Promise<boolean> {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      this.callbacks.onCameraDenied();
-      return false;
-    }
-    try {
-      this.stopAll();
-      const stream = await navigator.mediaDevices.getUserMedia({
+  private async requestCameraStream(): Promise<MediaStream> {
+    const constraintsList: MediaStreamConstraints[] = [
+      {
         video: {
           facingMode: { ideal: 'environment' },
           width: { ideal: 1280 },
           height: { ideal: 720 },
         },
         audio: false,
-      });
+      },
+      { video: { facingMode: 'environment' }, audio: false },
+      { video: { facingMode: 'user' }, audio: false },
+      { video: true, audio: false },
+    ];
 
+    let lastErr: unknown;
+    for (const constraints of constraintsList) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastErr = err;
+        const name = err instanceof Error ? err.name : '';
+        // Stop retrying immediately if permission was denied, insecure, or device is busy
+        if (
+          name === 'NotAllowedError' ||
+          name === 'PermissionDeniedError' ||
+          name === 'SecurityError' ||
+          name === 'NotReadableError' ||
+          name === 'TrackStartError'
+        ) {
+          throw err;
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  private waitForVideoReady(video: HTMLVideoElement, timeoutMs = 2000): Promise<void> {
+    if (video.readyState >= 1 && video.videoWidth > 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        video.removeEventListener('loadedmetadata', done);
+        video.removeEventListener('canplay', done);
+        resolve();
+      };
+      const timer = window.setTimeout(done, timeoutMs);
+      video.addEventListener('loadedmetadata', done, { once: true });
+      video.addEventListener('canplay', done, { once: true });
+    });
+  }
+
+  /** Tier 2: iOS Safari / non-WebXR Mobile Live Rear-Camera Desk Mode. */
+  public async enterLiveCamera(): Promise<boolean> {
+    const isSecure =
+      window.isSecureContext ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1';
+    if (!isSecure) {
+      this.callbacks.onCameraDenied('insecure');
+      return false;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.callbacks.onCameraDenied('unsupported');
+      return false;
+    }
+
+    let stream: MediaStream;
+    try {
+      // Acquire stream FIRST before tearing down Studio OrbitControls so denial never leaves broken state
+      stream = await this.requestCameraStream();
+    } catch (err) {
+      this.callbacks.onCameraDenied(classifyCameraError(err));
+      return false;
+    }
+
+    try {
+      this.stopAll();
       this.mediaStream = stream;
+
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        const isFrontCam = track.getSettings?.().facingMode === 'user';
+        this.videoEl.classList.toggle('is-mirrored', isFrontCam);
+        this.cameraTrackEndedHandler = () => {
+          if (this.mediaStream === stream && this.activeTier === 'live-camera') {
+            this.stopAll();
+            this.callbacks.onSessionEnded('system');
+          }
+        };
+        track.addEventListener('ended', this.cameraTrackEndedHandler);
+      }
+
       this.videoEl.srcObject = stream;
       this.videoEl.setAttribute('playsinline', '');
       this.videoEl.setAttribute('muted', '');
@@ -226,6 +330,8 @@ export class TrackingManager {
       this.videoEl.muted = true;
       this.videoEl.autoplay = true;
       this.videoEl.hidden = false;
+
+      await this.waitForVideoReady(this.videoEl);
       await this.videoEl.play().catch(() => {});
 
       this.activeTier = 'live-camera';
@@ -234,7 +340,9 @@ export class TrackingManager {
       this.portal.reticleGroup.visible = true;
       this.portal.reticleGroup.position.set(0, -0.35, -0.78);
       this.portal.camera.position.set(0, 0.02, 0);
-      this.portal.camera.rotation.set(-0.26, 0, 0);
+      this.portal.camera.up.set(0, 1, 0);
+      this.portal.camera.lookAt(0, -0.18, -0.78);
+      this.portal.camera.updateMatrixWorld();
       this.hasReticleHit = true;
       this.isPlaced = false;
       document.body.classList.add('is-camera-active');
@@ -242,8 +350,10 @@ export class TrackingManager {
 
       this.callbacks.onScanningState();
       return true;
-    } catch {
-      this.callbacks.onCameraDenied();
+    } catch (err) {
+      stream.getTracks().forEach((t) => t.stop());
+      this.stopAll();
+      this.callbacks.onCameraDenied(classifyCameraError(err));
       return false;
     }
   }
@@ -439,10 +549,17 @@ export class TrackingManager {
       this.controls = null;
     }
     if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((track) => track.stop());
+      const tracks = this.mediaStream.getTracks();
+      if (this.cameraTrackEndedHandler) {
+        tracks.forEach((track) => track.removeEventListener('ended', this.cameraTrackEndedHandler!));
+        this.cameraTrackEndedHandler = null;
+      }
+      tracks.forEach((track) => track.stop());
       this.mediaStream = null;
     }
+    this.videoEl.pause();
     this.videoEl.srcObject = null;
+    this.videoEl.classList.remove('is-mirrored');
     this.videoEl.hidden = true;
     document.body.classList.remove('is-camera-active');
 

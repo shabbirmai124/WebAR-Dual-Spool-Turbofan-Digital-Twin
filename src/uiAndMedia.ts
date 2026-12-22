@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { CONFIG, type CardDefinition, type CardId, type TelemetryReading, type VisualMode } from './config.ts';
 import type { CapabilityReport } from './capabilityRouter.ts';
 import type { PortalScene } from './portalScene.ts';
-import type { TrackingManager } from './trackingManager.ts';
+import type { CameraDeniedReason, TrackingManager } from './trackingManager.ts';
 import type { SpatialCards } from './spatialCards.ts';
 import { AudioAndHaptics } from './audioAndHaptics.ts';
 
@@ -114,6 +114,7 @@ export class UIAndMediaController {
   private controlsOpen = false;
   private heatCoupled = true;
   private isAnomaly = false;
+  private cameraRequestInFlight = false;
 
   private state: AppUXState = 'landing';
   private scanHintTimer: number | null = null;
@@ -148,6 +149,7 @@ export class UIAndMediaController {
   private readonly btnCardsToggle: HTMLButtonElement;
   private readonly btnMute: HTMLButtonElement;
   private readonly quickLookLink: HTMLAnchorElement;
+  private readonly btnPrimerAllow: HTMLButtonElement;
   private readonly btnPlaceReticle: HTMLButtonElement;
   private readonly controlsPanel: HTMLElement;
   private readonly btnControlsTop: HTMLButtonElement;
@@ -207,6 +209,7 @@ export class UIAndMediaController {
     this.btnCardsToggle = get<HTMLButtonElement>('btn-cards-toggle');
     this.btnMute = get<HTMLButtonElement>('btn-mute');
     this.quickLookLink = get<HTMLAnchorElement>('quicklook-link');
+    this.btnPrimerAllow = get<HTMLButtonElement>('btn-primer-allow');
     this.btnPlaceReticle = get<HTMLButtonElement>('btn-place-portal');
     this.controlsPanel = get('controls-panel');
     this.btnControlsTop = get<HTMLButtonElement>('btn-controls-top');
@@ -321,21 +324,30 @@ export class UIAndMediaController {
     this.on(document.getElementById('btn-inapp-studio')!, 'click', () => this.launchStudioMode());
 
     // Camera permission primer actions
-    this.on(document.getElementById('btn-primer-allow')!, 'click', async () => {
+    this.on(this.btnPrimerAllow, 'click', async () => {
+      if (this.cameraRequestInFlight) return;
       this.audio.unlock();
-      if (this.caps.tier === 'webxr') {
-        const ok = await this.tracking.enterWebXR();
-        if (!ok) {
-          const camOk = await this.tracking.enterLiveCamera();
-          if (!camOk) this.launchStudioMode();
+      this.cameraRequestInFlight = true;
+      const origLabel = this.btnPrimerAllow.textContent;
+      this.btnPrimerAllow.disabled = true;
+      this.btnPrimerAllow.textContent = 'Starting Camera...';
+      try {
+        if (this.caps.tier === 'webxr') {
+          const ok = await this.tracking.enterWebXR();
+          if (!ok) {
+            await this.tracking.enterLiveCamera();
+          }
+        } else if (this.caps.tier === 'live-camera') {
+          await this.tracking.enterLiveCamera();
+        } else {
+          this.launchStudioMode();
         }
-      } else if (this.caps.tier === 'live-camera') {
-        const camOk = await this.tracking.enterLiveCamera();
-        if (!camOk) this.launchStudioMode();
-      } else {
-        this.launchStudioMode();
+        this.updateModeBadge();
+      } finally {
+        this.cameraRequestInFlight = false;
+        this.btnPrimerAllow.disabled = false;
+        this.btnPrimerAllow.textContent = origLabel;
       }
-      this.updateModeBadge();
     });
 
     this.on(document.getElementById('btn-primer-studio')!, 'click', () => {
@@ -455,6 +467,7 @@ export class UIAndMediaController {
     this.on(document.getElementById('btn-resume')!, 'click', () => {
       this.audio.unlock();
       this.audio.setPaused(false);
+      this.tracking.resumeCameraVideo();
       this.resumeCard.hidden = true;
       this.setState(this.tracking.isPortalPlaced() ? 'exploring' : 'landing');
     });
@@ -473,7 +486,11 @@ export class UIAndMediaController {
     this.on(window, 'resize', () => this.portal.resize());
     this.on(document, 'visibilitychange', () => {
       this.audio.setPaused(document.hidden);
-      if (document.hidden && (this.state === 'exploring' || this.state === 'scanning')) {
+      if (
+        document.hidden &&
+        !this.cameraRequestInFlight &&
+        (this.state === 'exploring' || this.state === 'scanning')
+      ) {
         this.setState('interrupted');
       }
     });
@@ -913,8 +930,16 @@ export class UIAndMediaController {
     this.setState(reason === 'system' ? 'interrupted' : 'landing');
   }
 
-  public onCameraDenied(): void {
-    this.showToast('Camera unavailable — opening 3D Desk Studio');
+  public onCameraDenied(reason: CameraDeniedReason = 'error'): void {
+    const messages: Record<CameraDeniedReason, string> = {
+      denied: 'Camera permission denied — opening 3D Desk Studio',
+      insecure: 'Camera requires HTTPS — opening 3D Desk Studio',
+      'not-found': 'No camera found on this device — opening 3D Desk Studio',
+      'in-use': 'Camera is busy in another app — opening 3D Desk Studio',
+      unsupported: 'Camera unavailable in this browser — opening 3D Desk Studio',
+      error: 'Could not start camera — opening 3D Desk Studio',
+    };
+    this.showToast(messages[reason]);
     this.launchStudioMode();
   }
 
@@ -1097,7 +1122,15 @@ export class UIAndMediaController {
         sh = video.videoWidth / cAspect;
         sy = (video.videoHeight - sh) * 0.5;
       }
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+      if (video.classList.contains('is-mirrored')) {
+        ctx.save();
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+        ctx.restore();
+      } else {
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+      }
     } else {
       ctx.fillStyle = '#070b14';
       ctx.fillRect(0, 0, w, h);

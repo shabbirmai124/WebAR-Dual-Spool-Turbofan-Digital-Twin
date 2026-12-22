@@ -691,7 +691,7 @@ export class PortalScene {
       clearcoat: 0.45,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
       side: THREE.DoubleSide,
       envMapIntensity: 0.92,
     });
@@ -708,7 +708,7 @@ export class PortalScene {
       clearcoatRoughness: 0.22,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
       envMapIntensity: 1.05,
     });
 
@@ -721,7 +721,7 @@ export class PortalScene {
       clearcoat: 0.4,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -739,7 +739,7 @@ export class PortalScene {
       clearcoat: 0.72,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
       envMapIntensity: 0.82,
     });
 
@@ -749,7 +749,7 @@ export class PortalScene {
       roughness: 0.45,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
     });
 
     this.hybridRetainerMat = new THREE.MeshStandardMaterial({
@@ -758,7 +758,7 @@ export class PortalScene {
       roughness: 0.36,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
     });
 
     this.hybridSteelMat = new THREE.MeshStandardMaterial({
@@ -767,7 +767,7 @@ export class PortalScene {
       roughness: 0.16,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
       envMapIntensity: 1.0,
     });
 
@@ -778,7 +778,7 @@ export class PortalScene {
       roughness: 0.30,
       transparent: !initOpaque,
       opacity: initOpaque ? 1.0 : 0.0,
-      depthWrite: true,
+      depthWrite: initOpaque,
       envMapIntensity: 0.9,
     });
 
@@ -2795,14 +2795,12 @@ export class PortalScene {
   }
 
   public setHybridBlendTarget(val: number, updateLayer = true): void {
-    this.targetHybridBlend = THREE.MathUtils.clamp(val, 0, 1);
-    this.visualMode = val >= 0.5 ? 'hybrid' : 'holo';
+    const clamped = THREE.MathUtils.clamp(val, 0, 1);
+    this.targetHybridBlend = clamped;
+    this.visualMode = clamped >= 0.5 ? 'hybrid' : 'holo';
     if (updateLayer) {
-      if (val >= 0.5) {
-        this.visualLayer = 'hybrid';
-      } else if (this.visualLayer !== 'thermal') {
-        this.visualLayer = 'holo';
-      }
+      // Explicit blend slider drag always resolves to hybrid or holo (non-blend sliders pass updateLayer=false to keep thermal!)
+      this.visualLayer = clamped >= 0.5 ? 'hybrid' : 'holo';
     }
   }
 
@@ -2960,12 +2958,14 @@ export class PortalScene {
     }
 
     // Fade hologram blades smoothly out in full Hybrid Metal mode so carbon + titanium shine cleanly
-    const showSolid = hybridAmount > 0.04;
-    const hideHolo = hybridAmount > 0.9;
+    const showSolid = hybridAmount > 0.02;
+    const hideHolo = hybridAmount > 0.97;
     for (const h of this.holoFadeInstanced) h.visible = !hideHolo;
 
-    // Switch solid PBR materials to TRUE opaque hardware depth-buffering in full Metal mode (kills ALL blade-flicker & transparency sorting glitches!)
-    const useOpaque = hybridAmount >= 0.96 && dim >= 0.98;
+    // Switch solid PBR materials to TRUE opaque hardware depth-buffering in full Metal mode,
+    // and disable depthWrite during translucent crossfade (prevents holes/flicker at 10%–90% Metal!)
+    const useOpaque =
+      dim >= 0.98 && (this.solidMaterialsOpaque ? hybridAmount >= 0.93 : hybridAmount >= 0.97);
     if (useOpaque !== this.solidMaterialsOpaque) {
       this.solidMaterialsOpaque = useOpaque;
       const solidMats = [
@@ -2980,6 +2980,7 @@ export class PortalScene {
       ];
       for (const sm of solidMats) {
         sm.transparent = !useOpaque;
+        sm.depthWrite = useOpaque;
         sm.needsUpdate = true;
       }
     }
@@ -2994,14 +2995,15 @@ export class PortalScene {
       this.hybridSteelMat.opacity = 1.0;
       this.hybridCopperMat.opacity = 1.0;
     } else {
-      this.hybridMetalMat.opacity = hybridAmount * 0.94 * dim;
-      this.hybridCarbonBladeMat.opacity = hybridAmount * 0.98 * dim;
-      this.hybridTitaniumEdgeMat.opacity = hybridAmount * 0.98 * dim;
-      this.hybridSpinnerMat.opacity = hybridAmount * 0.98 * dim;
-      this.hybridSwirlMat.opacity = hybridAmount * 0.96 * dim;
-      this.hybridRetainerMat.opacity = hybridAmount * 0.94 * dim;
-      this.hybridSteelMat.opacity = hybridAmount * 0.98 * dim;
-      this.hybridCopperMat.opacity = hybridAmount * 0.96 * dim;
+      const solidAlpha = THREE.MathUtils.clamp(hybridAmount * 1.05, 0, 0.96) * dim;
+      this.hybridMetalMat.opacity = solidAlpha * 0.72;
+      this.hybridCarbonBladeMat.opacity = solidAlpha * 0.94;
+      this.hybridTitaniumEdgeMat.opacity = solidAlpha * 0.95;
+      this.hybridSpinnerMat.opacity = solidAlpha * 0.94;
+      this.hybridSwirlMat.opacity = solidAlpha * 0.94;
+      this.hybridRetainerMat.opacity = solidAlpha * 0.9;
+      this.hybridSteelMat.opacity = solidAlpha * 0.95;
+      this.hybridCopperMat.opacity = solidAlpha * 0.92;
     }
 
     for (const s of this.solidHybridParts) s.visible = showSolid;

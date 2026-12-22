@@ -32,6 +32,8 @@ body {
   touch-action: manipulation;
 }
 
+html:has(body.is-xr-active),
+html:has(body.is-camera-active),
 body.is-xr-active,
 body.is-camera-active {
   background: transparent;
@@ -54,6 +56,11 @@ body.is-camera-active {
   object-fit: cover;
   z-index: 0;
   pointer-events: none;
+  background: #000000;
+}
+
+#live-camera.is-mirrored {
+  transform: scaleX(-1);
 }
 
 #canvas-container {
