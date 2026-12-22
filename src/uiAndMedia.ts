@@ -113,6 +113,7 @@ export class UIAndMediaController {
   private readonly audio = new AudioAndHaptics();
   private controlsOpen = false;
   private heatCoupled = true;
+  private isAnomaly = false;
 
   private state: AppUXState = 'landing';
   private scanHintTimer: number | null = null;
@@ -158,6 +159,9 @@ export class UIAndMediaController {
   private readonly ctrlBlend: HTMLInputElement;
   private readonly ctrlBeam: HTMLInputElement;
   private readonly ctrlMaint: HTMLInputElement;
+  private readonly ctrlVol: HTMLInputElement;
+  private readonly ctrlVolVal: HTMLElement;
+  private readonly btnCtrlAudio: HTMLButtonElement;
   private readonly btnStream: HTMLButtonElement;
   private readonly btnAutoSpin: HTMLButtonElement;
   private readonly btnCoupledHeat: HTMLButtonElement;
@@ -167,12 +171,6 @@ export class UIAndMediaController {
   private readonly galleryTitle: HTMLElement;
   private readonly galleryCaption: HTMLElement;
   private readonly galleryThumbs: HTMLElement;
-  private readonly thermalLegend: HTMLElement;
-  private readonly tlAnomalyTag: HTMLElement;
-  private readonly tlT1: HTMLElement;
-  private readonly tlT2: HTMLElement;
-  private readonly tlT3: HTMLElement;
-  private readonly tlT4: HTMLElement;
   private galleryIndex = 0;
 
   private cleanupFns: Array<() => void> = [];
@@ -220,6 +218,9 @@ export class UIAndMediaController {
     this.ctrlBlend = get<HTMLInputElement>('ctrl-blend');
     this.ctrlBeam = get<HTMLInputElement>('ctrl-beam');
     this.ctrlMaint = get<HTMLInputElement>('ctrl-maint');
+    this.ctrlVol = get<HTMLInputElement>('ctrl-vol');
+    this.ctrlVolVal = get('ctrl-vol-val');
+    this.btnCtrlAudio = get<HTMLButtonElement>('btn-ctrl-audio');
     this.btnStream = get<HTMLButtonElement>('btn-ctrl-stream');
     this.btnAutoSpin = get<HTMLButtonElement>('btn-ctrl-autospin');
     this.btnCoupledHeat = get<HTMLButtonElement>('btn-ctrl-sync');
@@ -229,12 +230,6 @@ export class UIAndMediaController {
     this.galleryTitle = get('gallery-title');
     this.galleryCaption = get('gallery-caption');
     this.galleryThumbs = get('gallery-thumbs');
-    this.thermalLegend = get('thermal-legend');
-    this.tlAnomalyTag = get('tl-anomaly-tag');
-    this.tlT1 = get('tl-t1');
-    this.tlT2 = get('tl-t2');
-    this.tlT3 = get('tl-t3');
-    this.tlT4 = get('tl-t4');
 
     this.buildGalleryThumbs();
 
@@ -244,7 +239,7 @@ export class UIAndMediaController {
       this.quickLookLink.hidden = false;
     }
 
-    this.syncMuteButton();
+    this.syncAudioControls();
     this.syncModeButton(this.portal.getVisualMode());
     this.syncLayerButtons(this.portal.getVisualLayer());
     this.updateModeBadge();
@@ -376,14 +371,13 @@ export class UIAndMediaController {
 
     this.on(this.btnModeToggle, 'click', () => {
       this.audio.unlock();
-      const curLayer = this.portal.getVisualLayer();
-      const nextLayer = curLayer === 'hybrid' ? 'holo' : curLayer === 'holo' ? 'thermal' : 'hybrid';
-      this.portal.setVisualLayer(nextLayer);
-      this.syncLayerButtons(nextLayer);
-      this.syncModeButton(this.portal.getVisualMode());
+      const next: VisualMode = this.portal.getVisualMode() === 'hybrid' ? 'holo' : 'hybrid';
+      this.portal.setVisualMode(next);
+      this.syncLayerButtons(this.portal.getVisualLayer());
+      this.syncModeButton(next);
       this.audio.playCardClick();
       triggerHaptic(12);
-      trackEvent('visual_mode_changed', { mode: nextLayer });
+      trackEvent('visual_mode_changed', { mode: next });
     });
 
     this.on(this.btnCardsToggle, 'click', () => {
@@ -402,16 +396,16 @@ export class UIAndMediaController {
     });
 
     this.on(this.btnMute, 'click', () => {
-      this.audio.unlock();
       this.audio.toggleMute();
-      this.syncMuteButton();
+      this.syncAudioControls();
+      if (!this.audio.isMuted()) this.audio.playCardClick();
     });
 
     this.on(document.getElementById('btn-exit')!, 'click', () => {
       this.closeDrawer();
       this.tracking.enterStudio();
       this.portal.setRevealedInstant();
-      this.portal.resetTransform();
+      this.resetTransformAndControls();
       this.setState('landing');
       this.updateModeBadge();
     });
@@ -460,6 +454,7 @@ export class UIAndMediaController {
     // Resume card after interruption
     this.on(document.getElementById('btn-resume')!, 'click', () => {
       this.audio.unlock();
+      this.audio.setPaused(false);
       this.resumeCard.hidden = true;
       this.setState(this.tracking.isPortalPlaced() ? 'exploring' : 'landing');
     });
@@ -477,6 +472,7 @@ export class UIAndMediaController {
     // Resize, visibilitychange, and WebGL context recovery
     this.on(window, 'resize', () => this.portal.resize());
     this.on(document, 'visibilitychange', () => {
+      this.audio.setPaused(document.hidden);
       if (document.hidden && (this.state === 'exploring' || this.state === 'scanning')) {
         this.setState('interrupted');
       }
@@ -557,10 +553,8 @@ export class UIAndMediaController {
     else if (e.key === 'p' || e.key === 'P') {
       this.toggleControlsPanel();
     } else if (e.key === 'r' || e.key === 'R') {
-      this.portal.resetTransform();
+      this.resetTransformAndControls();
       this.tracking.resetStudioCamera();
-      this.ctrlYaw.value = '0';
-      document.getElementById('ctrl-yaw-val')!.textContent = '0°';
     } else if (e.key === 'g' || e.key === 'G') {
       this.openGallery(this.galleryIndex);
     } else if (e.key === 'ArrowLeft' && !this.galleryModal.hidden) {
@@ -650,13 +644,14 @@ export class UIAndMediaController {
         anomaly: boolean;
       }
     > = {
-      idle: { rpm: 9200, temp: 492, yaw: 0, explode: 0, blend: curBlend, beam: 75, maint: 22, anomaly: false },
+      idle: { rpm: 9200, temp: 466, yaw: 0, explode: 0, blend: curBlend, beam: 75, maint: 22, anomaly: false },
       nominal: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: curBlend, beam: 100, maint: 14, anomaly: false },
       afterburner: { rpm: 16400, temp: 812, yaw: 0, explode: 0, blend: curBlend, beam: 135, maint: 8, anomaly: false },
       anomaly: { rpm: 15850, temp: 792, yaw: 0, explode: 22, blend: curBlend, beam: 120, maint: 3, anomaly: true },
       reset: { rpm: 14106, temp: 644, yaw: 0, explode: 0, blend: 100, beam: 100, maint: 14, anomaly: false },
     };
     const cfg = presets[preset] || presets.nominal;
+    this.isAnomaly = cfg.anomaly;
     this.heatCoupled = preset !== 'afterburner' && preset !== 'anomaly';
     this.btnCoupledHeat.setAttribute('aria-pressed', String(this.heatCoupled));
     this.btnCoupledHeat.classList.toggle('is-active', this.heatCoupled);
@@ -688,38 +683,28 @@ export class UIAndMediaController {
     this.controlsPanel
       .querySelectorAll<HTMLButtonElement>('.ctrl-preset')
       .forEach((b) => b.classList.toggle('is-active', b.dataset.preset === preset));
-    this.syncParametersFromSliders();
+    this.syncParametersFromSliders(preset === 'reset');
   }
 
   private syncLayerButtons(layer: 'holo' | 'hybrid' | 'thermal'): void {
     this.controlsPanel
       .querySelectorAll<HTMLButtonElement>('.ctrl-layer')
       .forEach((b) => b.classList.toggle('is-active', b.dataset.layer === layer));
-    this.thermalLegend.hidden = layer !== 'thermal';
-    this.updateThermalLegend();
   }
 
-  private updateThermalLegend(): void {
-    const rpm = Number(this.ctrlRpm.value);
-    const rpmNorm = Math.max(0, Math.min(1, (rpm - 8000) / 8500));
-    const temp = Number(this.ctrlTemp.value);
-    const heatNorm = Math.max(0, Math.min(1, (temp - 450) / 400));
-    const booster = Math.round(115 + rpmNorm * 85);
-    const hpComp = Math.round(320 + rpmNorm * 240);
-    // Exact match to spatialCards.ts Combustion Chamber TIT formula (zero discrepancy!)
-    const peakTitK = Math.round(980 + heatNorm * 760);
-    const turbine = Math.round(temp * 1.18 + 120);
-    this.tlT1.textContent = `${booster}°C`;
-    this.tlT2.textContent = `${hpComp}°C`;
-    this.tlT3.textContent = `${turbine}°C`;
-    this.tlT4.textContent = `${peakTitK.toLocaleString('en-US')} K`;
-    const anomalyActive = this.controlsPanel
-      .querySelector<HTMLButtonElement>('.ctrl-preset[data-preset="anomaly"]')
-      ?.classList.contains('is-active') ?? false;
-    this.tlAnomalyTag.hidden = !anomalyActive;
+  private resetTransformAndControls(): void {
+    this.portal.resetTransform();
+    this.portal.setAutoSpin(false);
+    this.btnAutoSpin.setAttribute('aria-pressed', 'false');
+    this.btnAutoSpin.classList.remove('is-active');
+    this.btnAutoSpin.textContent = 'Auto-Spin: Off';
+    this.ctrlYaw.value = '0';
+    document.getElementById('ctrl-yaw-val')!.textContent = '0°';
+    this.ctrlExplode.value = '0';
+    document.getElementById('ctrl-explode-val')!.textContent = '0%';
   }
 
-  private syncParametersFromSliders(updateBlend = false): void {
+  private syncParametersFromSliders(updateLayer = false): void {
     const rpm = Number(this.ctrlRpm.value);
     const rpmNorm = (rpm - 8000) / 8500;
     let temp = Number(this.ctrlTemp.value);
@@ -737,11 +722,7 @@ export class UIAndMediaController {
     document.getElementById('ctrl-temp-val')!.textContent = `${temp} °C`;
     document.getElementById('ctrl-explode-val')!.textContent = `${explode}%`;
     document.getElementById('ctrl-yaw-val')!.textContent = `${yaw}°`;
-    if (updateBlend) {
-      this.portal.setHybridBlendTarget(blend / 100);
-    }
-    const isThermal = this.portal.getVisualLayer() === 'thermal';
-    document.getElementById('ctrl-blend-val')!.textContent = isThermal ? 'Thermal (Solid)' : `${blend}% Metal`;
+    document.getElementById('ctrl-blend-val')!.textContent = `${blend}% Metal`;
     document.getElementById('ctrl-beam-val')!.textContent = `${beam}%`;
     document.getElementById('ctrl-maint-val')!.textContent = `${maint} Days`;
 
@@ -749,15 +730,16 @@ export class UIAndMediaController {
     this.portal.setThermalNormalized((temp - 450) / 400);
     this.portal.setExplodedFactor(explode / 100);
     this.portal.setManualYawDeg(yaw);
+    this.portal.setHybridBlendTarget(blend / 100, updateLayer);
     this.portal.setBeamIntensity(beam / 100);
+    this.audio.setEngineParams(rpmNorm, (temp - 450) / 400, this.isAnomaly);
     this.syncModeButton(this.portal.getVisualMode());
 
     this.cards.setParameterOverrides({
       rpm,
-      thermal: temp,
+      thermal: this.heatCoupled ? null : temp,
       maintDays: maint,
     });
-    this.updateThermalLegend();
   }
 
   private bindParameterControls(): void {
@@ -773,29 +755,43 @@ export class UIAndMediaController {
         this.btnCoupledHeat.setAttribute('aria-pressed', 'false');
         this.btnCoupledHeat.classList.remove('is-active');
       }
+      this.isAnomaly = false;
       this.portal.setThermalAnomaly(false);
       this.controlsPanel
         .querySelectorAll('.ctrl-preset')
         .forEach((b) => b.classList.remove('is-active'));
-      this.syncParametersFromSliders();
+      this.syncParametersFromSliders(false);
     };
 
     this.on(this.ctrlRpm, 'input', () => onRpmOrTemp('rpm'));
     this.on(this.ctrlTemp, 'input', () => onRpmOrTemp('temp'));
-    this.on(this.ctrlExplode, 'input', () => this.syncParametersFromSliders());
+    this.on(this.ctrlExplode, 'input', () => this.syncParametersFromSliders(false));
     this.on(this.ctrlYaw, 'input', () => {
       this.portal.setAutoSpin(false);
       this.btnAutoSpin.setAttribute('aria-pressed', 'false');
       this.btnAutoSpin.classList.remove('is-active');
       this.btnAutoSpin.textContent = 'Auto-Spin: Off';
-      this.syncParametersFromSliders();
+      this.syncParametersFromSliders(false);
     });
     this.on(this.ctrlBlend, 'input', () => {
       this.syncParametersFromSliders(true);
       this.syncLayerButtons(this.portal.getVisualLayer());
     });
-    this.on(this.ctrlBeam, 'input', () => this.syncParametersFromSliders());
-    this.on(this.ctrlMaint, 'input', () => this.syncParametersFromSliders());
+    this.on(this.ctrlBeam, 'input', () => this.syncParametersFromSliders(false));
+    this.on(this.ctrlMaint, 'input', () => this.syncParametersFromSliders(false));
+
+    this.on(this.ctrlVol, 'input', () => {
+      this.audio.unlock();
+      const pct = Number(this.ctrlVol.value);
+      this.audio.setVolume(pct / 100);
+      this.ctrlVolVal.textContent = `${pct}%`;
+    });
+
+    this.on(this.btnCtrlAudio, 'click', () => {
+      this.audio.toggleMute();
+      this.syncAudioControls();
+      if (!this.audio.isMuted()) this.audio.playCardClick();
+    });
 
     this.controlsPanel.querySelectorAll<HTMLButtonElement>('.ctrl-preset').forEach((btn) => {
       this.on(btn, 'click', () => {
@@ -814,8 +810,7 @@ export class UIAndMediaController {
         this.syncLayerButtons(layer);
         const pct = layer === 'hybrid' ? 100 : 0;
         this.ctrlBlend.value = String(pct);
-        document.getElementById('ctrl-blend-val')!.textContent =
-          layer === 'thermal' ? 'Thermal (Solid)' : `${pct}% Metal`;
+        document.getElementById('ctrl-blend-val')!.textContent = `${pct}% Metal`;
         this.syncModeButton(this.portal.getVisualMode());
       });
     });
@@ -966,19 +961,24 @@ export class UIAndMediaController {
   public updateTelemetry(r: TelemetryReading): void {
     this.latestReading = r;
     this.updateAriaMirror(r);
-    if (!this.thermalLegend.hidden) {
-      this.tlT4.textContent = `${Math.round(r.tit).toLocaleString('en-US')} K`;
-    }
     const active = this.cards.getSelectedCard();
     if (active && !this.detailDrawer.hidden) {
       this.renderDrawer(active);
     }
   }
 
+  private getCardStatus(id: CardId, def: CardDefinition, r: TelemetryReading): { label: string; tone: string } {
+    if (id === 'velocity' && r.velocity >= 15600) return { label: 'High Load', tone: 'warning' };
+    if (id === 'thermal' && r.thermal >= 740) return { label: 'Peak Heat', tone: 'warning' };
+    if (id === 'maintenance' && r.maintenance <= 5) return { label: 'Service Due', tone: 'warning' };
+    return { label: def.statusLabel, tone: def.statusTone };
+  }
+
   private renderDrawer(id: CardId): void {
     const def: CardDefinition | undefined = CONFIG.cards.find((c) => c.id === id);
     if (!def) return;
     const r = this.latestReading;
+    const status = this.getCardStatus(id, def, r);
     const rawVal =
       id === 'velocity'
         ? r.velocity
@@ -1007,7 +1007,7 @@ export class UIAndMediaController {
         </div>
         <div class="drawer-metric">
           <span class="drawer-val">${valStr}</span>
-          <span class="drawer-status" data-tone="${def.statusTone}">${def.statusLabel}</span>
+          <span class="drawer-status" data-tone="${status.tone}">${status.label}</span>
         </div>
       </div>
       <p class="drawer-desc">${def.description}</p>
@@ -1017,36 +1017,45 @@ export class UIAndMediaController {
   }
 
   private updateAriaMirror(r: TelemetryReading): void {
+    const velDef = CONFIG.cards.find((c) => c.id === 'velocity')!;
+    const thmDef = CONFIG.cards.find((c) => c.id === 'thermal')!;
+    const effDef = CONFIG.cards.find((c) => c.id === 'efficiency')!;
+    const mntDef = CONFIG.cards.find((c) => c.id === 'maintenance')!;
+    const velSt = this.getCardStatus('velocity', velDef, r).label;
+    const thmSt = this.getCardStatus('thermal', thmDef, r).label;
+    const effSt = this.getCardStatus('efficiency', effDef, r).label;
+    const mntSt = this.getCardStatus('maintenance', mntDef, r).label;
     this.ariaMirror.textContent =
-      `Core Velocity ${r.velocity} RPM (Nominal). ` +
-      `Thermal Output ${r.thermal} °C (Stable). ` +
-      `Energy Efficiency ${r.efficiency.toFixed(1)} % (Optimal). ` +
-      `Maintenance Cycle in ${r.maintenance} Days (Active).`;
+      `Core Velocity ${r.velocity} RPM (${velSt}). ` +
+      `Thermal Output ${r.thermal} °C (${thmSt}). ` +
+      `Energy Efficiency ${r.efficiency.toFixed(1)} % (${effSt}). ` +
+      `Maintenance Cycle in ${r.maintenance} Days (${mntSt}).`;
   }
 
   private syncModeButton(mode: VisualMode): void {
     const layer = this.portal.getVisualLayer();
-    const isHolo = mode === 'holo' && layer !== 'thermal';
+    const isHolo = mode === 'holo';
     this.btnModeToggle.textContent = layer === 'thermal' ? 'Thermal' : isHolo ? 'Hologram' : 'Hybrid';
-    this.btnModeToggle.setAttribute('aria-pressed', String(layer !== 'hybrid'));
+    this.btnModeToggle.setAttribute('aria-pressed', String(isHolo));
     const blendPct = Math.round(this.portal.getHybridBlendTarget() * 100);
-    const lbl = document.getElementById('ctrl-blend-val');
-    if (layer === 'thermal') {
-      if (lbl) lbl.textContent = 'Thermal (Solid)';
-    } else if (this.ctrlBlend && Math.abs(Number(this.ctrlBlend.value) - blendPct) > 2) {
+    if (this.ctrlBlend && Math.abs(Number(this.ctrlBlend.value) - blendPct) > 2) {
       this.ctrlBlend.value = String(blendPct);
+      const lbl = document.getElementById('ctrl-blend-val');
       if (lbl) lbl.textContent = `${blendPct}% Metal`;
-    } else if (lbl) {
-      lbl.textContent = `${blendPct}% Metal`;
     }
-    this.thermalLegend.hidden = layer !== 'thermal';
-    if (layer === 'thermal') this.updateThermalLegend();
   }
 
-  private syncMuteButton(): void {
+  private syncAudioControls(): void {
     const muted = this.audio.isMuted();
+    const volPct = Math.round(this.audio.getVolume() * 100);
     this.btnMute.textContent = muted ? 'Muted' : 'Audio On';
     this.btnMute.setAttribute('aria-pressed', String(!muted));
+    this.btnMute.classList.toggle('is-active', !muted);
+    this.btnCtrlAudio.textContent = muted ? 'Sound: Off' : 'Sound: On';
+    this.btnCtrlAudio.setAttribute('aria-pressed', String(!muted));
+    this.btnCtrlAudio.classList.toggle('is-active', !muted);
+    this.ctrlVol.value = String(volPct);
+    this.ctrlVolVal.textContent = `${volPct}%`;
   }
 
   private updateModeBadge(): void {
@@ -1057,11 +1066,7 @@ export class UIAndMediaController {
         : tier === 'live-camera'
           ? 'Live Camera AR'
           : 'Desktop 3D Studio';
-    this.modeBadge.textContent = label;
-    const hdrBtn = document.getElementById('btn-header-studio');
-    if (hdrBtn) {
-      hdrBtn.textContent = this.state === 'landing' ? 'Desktop 3D Studio' : 'Open on Phone';
-    }
+    this.modeBadge.textContent = this.state === 'landing' ? label : 'Open on Phone';
   }
 
   private captureSnapshot(): void {

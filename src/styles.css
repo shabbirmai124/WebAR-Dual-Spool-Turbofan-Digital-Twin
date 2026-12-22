@@ -901,6 +901,9 @@ body.is-camera-active {
   padding: 6px 8px;
   font-size: 0.7rem;
 }
+.ctrl-toggles .ctrl-reset-wide {
+  grid-column: 1 / -1;
+}
 
 /* Modals */
 .modal-backdrop {
@@ -1091,7 +1094,8 @@ body.is-software-gl .mode-badge-btn,
 body.is-software-gl .holo-card,
 body.is-software-gl .landing-card,
 body.is-software-gl .thumb-bar,
-body.is-software-gl .detail-drawer {
+body.is-software-gl .detail-drawer,
+body.is-software-gl .controls-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   background: rgba(9, 16, 28, 0.88);

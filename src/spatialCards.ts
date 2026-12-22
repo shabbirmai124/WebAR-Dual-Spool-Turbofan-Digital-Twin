@@ -240,7 +240,7 @@ export class SpatialCards {
   private renderCardContent(ref: CardElementRefs, r: TelemetryReading, force = false): void {
     const val = this.getVal(ref.def.id, r);
     const valText = formatReadout(ref.def, val);
-    const sig = `${valText}|${r.n1}|${r.tit}|${r.lubeHealth}|${ref.history[ref.history.length - 1].toFixed(2)}`;
+    const sig = `${valText}|${r.n1}|${r.vibration}|${r.bearingTemp}|${r.tit}|${r.fuelFlow}|${r.pressure}|${r.nox}|${r.pressureRatio}|${r.massFlow}|${r.lubeHealth}|${r.bladeHealth}|${r.vibHealth}|${r.elecHealth}|${ref.history[ref.history.length - 1].toFixed(2)}`;
     if (!force && sig === ref.lastRenderedSig) return;
     ref.lastRenderedSig = sig;
 
